@@ -58,8 +58,8 @@ try {
         if (!isset($_POST['csrf']) || !hash_equals($_SESSION['csrf'], (string)$_POST['csrf'])) {
             throw new RuntimeException('La sesión del formulario no es válida. Recarga la página.');
         }
-        if ($busqueda === '' || !preg_match('/^\d{1,40}$/', $busqueda)) {
-            throw new RuntimeException('Escribe un número de control válido antes de eliminar.');
+        if ($busqueda === '' || mb_strlen($busqueda, 'UTF-8') > 100) {
+            throw new RuntimeException('Escribe un identificador válido antes de eliminar.');
         }
         if (sqlsrv_begin_transaction($conn) === false) {
             throw new RuntimeException('No se pudo iniciar la transacción.');
@@ -88,9 +88,9 @@ try {
 
             $tablaSql = '[dbo].[' . str_replace(']', ']]', $config['tabla']) . ']';
             $claveSql = '[' . str_replace(']', ']]', $config['clave']) . ']';
-            $sqlVerificar = 'SELECT TOP (100) ' . $claveSql .
-                ' FROM ' . $tablaSql .
-                ' WHERE CAST([nrocontrolimp] AS NVARCHAR(255)) LIKE ? ORDER BY ' . $claveSql;
+            $sqlVerificar = 'SELECT TOP (100) ' . $claveSql
+                . ' FROM ' . $tablaSql
+                . ' WHERE CAST([nrocontrolimp] AS NVARCHAR(255)) LIKE ? ORDER BY ' . $claveSql;
             $verificar = ejecutarSqlsrv($conn, $sqlVerificar, array('%' . $busqueda . '%'));
             $idsVisibles = array();
             while ($fila = sqlsrv_fetch_array($verificar, SQLSRV_FETCH_NUMERIC)) {
@@ -106,9 +106,9 @@ try {
             $marcadores = array_fill(0, count($idsAEliminar), '?');
             $parametros = $idsAEliminar;
             $parametros[] = '%' . $busqueda . '%';
-            $sqlEliminar = 'DELETE FROM ' . $tablaSql .
-                ' WHERE ' . $claveSql . ' IN (' . implode(', ', $marcadores) . ')' .
-                ' AND CAST([nrocontrolimp] AS NVARCHAR(255)) LIKE ?';
+            $sqlEliminar = 'DELETE FROM ' . $tablaSql
+                . ' WHERE ' . $claveSql . ' IN (' . implode(', ', $marcadores) . ')'
+                . ' AND CAST([nrocontrolimp] AS NVARCHAR(255)) LIKE ?';
             $eliminar = ejecutarSqlsrv($conn, $sqlEliminar, $parametros);
             $eliminados[$nombre] = sqlsrv_rows_affected($eliminar);
         }
@@ -117,27 +117,25 @@ try {
             throw new RuntimeException('No se pudo confirmar la eliminación.');
         }
         $transaccionActiva = false;
-        $cantidadNotas = isset($eliminados['notascobro']) ? $eliminados['notascobro'] : 0;
-        $cantidadRecibos = isset($eliminados['recibos']) ? $eliminados['recibos'] : 0;
         $mensaje = sprintf(
             'Eliminación completada: %d registro(s) de notascobro y %d de recibos.',
-            $cantidadNotas,
-            $cantidadRecibos
+            isset($eliminados['notascobro']) ? $eliminados['notascobro'] : 0,
+            isset($eliminados['recibos']) ? $eliminados['recibos'] : 0
         );
     }
 
     if ($busqueda !== '') {
-        if (!preg_match('/^\d{1,40}$/', $busqueda)) {
-            throw new RuntimeException('La búsqueda debe contener solo dígitos.');
+        if (mb_strlen($busqueda, 'UTF-8') > 100) {
+            throw new RuntimeException('La búsqueda no puede superar 100 caracteres.');
         }
         foreach ($tablas as $nombre => $config) {
             $tablaSql = '[dbo].[' . str_replace(']', ']]', $config['tabla']) . ']';
             $claveSql = '[' . str_replace(']', ']]', $config['clave']) . ']';
-            $sql = 'SELECT TOP (100) ' . $claveSql . ' AS [id], ' .
-                'CAST([nrocontrolimp] AS NVARCHAR(255)) AS [control] ' .
-                'FROM ' . $tablaSql . ' ' .
-                'WHERE CAST([nrocontrolimp] AS NVARCHAR(255)) LIKE ? ' .
-                'ORDER BY ' . $claveSql;
+            $sql = 'SELECT TOP (100) ' . $claveSql . ' AS [id], '
+                . 'CAST([nrocontrolimp] AS NVARCHAR(255)) AS [control] '
+                . 'FROM ' . $tablaSql
+                . ' WHERE CAST([nrocontrolimp] AS NVARCHAR(255)) LIKE ?'
+                . ' ORDER BY ' . $claveSql;
             $consulta = ejecutarSqlsrv($conn, $sql, array('%' . $busqueda . '%'));
             $resultados[$nombre] = array();
             while ($fila = sqlsrv_fetch_array($consulta, SQLSRV_FETCH_ASSOC)) {
@@ -176,15 +174,20 @@ try {
         <p><?= escapar($mensaje) ?></p>
     <?php endif; ?>
 
+    <p>
+        <strong>Referencia de la factura:</strong><br>
+        Factura: 044072 · CÓDIGO: 049208 · N.º fiscal: 1FC7002467 · Fecha: 30/11/2026
+    </p>
+
     <form method="get">
-        <label for="q">Número de control:</label>
-        <input id="q" name="q" inputmode="numeric"
+        <label for="q">Número de control, factura o identificador fiscal:</label>
+        <input id="q" name="q" maxlength="100"
                value="<?= escapar($busqueda) ?>" required>
         <button type="submit">Buscar</button>
     </form>
 
     <?php if ($busqueda !== '' && $resultados && !$error): ?>
-        <form method="post" onsubmit="return confirm('¿Confirmas eliminar únicamente los registros seleccionados?');">
+        <form method="post" onsubmit="return confirm('¿Confirmas eliminar únicamente los registros seleccionados? Verifica que la factura no fue enviada ni aceptada fiscalmente.');">
             <input type="hidden" name="csrf" value="<?= escapar($_SESSION['csrf']) ?>">
             <input type="hidden" name="busqueda" value="<?= escapar($busqueda) ?>">
 
@@ -224,3 +227,4 @@ try {
     <?php endif; ?>
 </body>
 </html>
+
