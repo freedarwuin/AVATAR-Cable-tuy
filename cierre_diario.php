@@ -1,5 +1,5 @@
 <?php
-/* Compatible con PHP 5.6.30. Reporte de cierre diario de cobranza. */
+/* Compatible con PHP 5.6.30. Reporte de cierre diario con desglose por concepto. */
 $zonaHoraria = getenv('APP_TIMEZONE');
 if ($zonaHoraria === false || $zonaHoraria === '') {
     $zonaHoraria = 'America/Caracas';
@@ -42,6 +42,7 @@ $exportarExcel = isset($_GET['exportar']) && $_GET['exportar'] === 'excel';
 
 $error = null;
 $clientes = array();
+$desglosePorRecibo = array();
 $cobradores = array();
 $totalMontoUsd = 0;
 $totalDescuento = 0;
@@ -59,7 +60,6 @@ if (!function_exists('sqlsrv_query')) {
          FROM dbo.cobrador
          ORDER BY nomcobrador ASC, codcobrador ASC"
     );
-
     if ($consultaCobradores === false) {
         error_log('Error SQL al consultar cobradores: ' . print_r(sqlsrv_errors(), true));
         $error = 'No se pudo cargar la lista de cobradores.';
@@ -116,15 +116,13 @@ if (!function_exists('sqlsrv_query')) {
                   AND r.estadorecibo = 'V'
             ";
             $parametros = array($fechaDesde, $fechaHasta);
-
             if ($cobradorSeleccionado !== '') {
                 $sql .= ' AND r.codcobrador = ?';
                 $parametros[] = $cobradorSeleccionado;
             }
-
             $sql .= ' ORDER BY r.Fecha_Ingreso ASC, r.Numero_Recibo ASC';
-            $consulta = sqlsrv_query($conn, $sql, $parametros);
 
+            $consulta = sqlsrv_query($conn, $sql, $parametros);
             if ($consulta === false) {
                 error_log('Error SQL al generar el cierre diario: ' . print_r(sqlsrv_errors(), true));
                 $error = 'Ocurrió un error al consultar los recibos del cierre.';
@@ -140,6 +138,50 @@ if (!function_exists('sqlsrv_query')) {
                 $totalDescuento = round($totalDescuento, 2);
                 $totalMontoRegistro = round($totalMontoRegistro, 2);
             }
+
+            /* Detalle de lo cancelado por recibo, nota mensual y concepto facturado. */
+            if (!$error) {
+                $sqlDetalle = "
+                    SELECT
+                        r.Numero_Recibo,
+                        nr.Numero_Documento,
+                        dn.notnromensual,
+                        dn.lineafactura,
+                        dn.codconcep,
+                        dn.subtotal,
+                        dn.dsctosubtotal,
+                        dn.ncrsubtotal
+                    FROM dbo.recibos AS r
+                    INNER JOIN dbo.notasrecibos AS nr
+                        ON nr.Numero_Recibo = r.Numero_Recibo
+                    INNER JOIN dbo.detnotascobro AS dn
+                        ON dn.notnro = nr.Numero_Documento
+                    WHERE r.Fecha_Ingreso >= CAST(? AS date)
+                      AND r.Fecha_Ingreso < DATEADD(day, 1, CAST(? AS date))
+                      AND r.estadorecibo = 'V'
+                ";
+                $parametrosDetalle = array($fechaDesde, $fechaHasta);
+                if ($cobradorSeleccionado !== '') {
+                    $sqlDetalle .= ' AND r.codcobrador = ?';
+                    $parametrosDetalle[] = $cobradorSeleccionado;
+                }
+                $sqlDetalle .= ' ORDER BY r.Numero_Recibo, nr.Numero_Documento, dn.lineafactura';
+                $consultaDetalle = sqlsrv_query($conn, $sqlDetalle, $parametrosDetalle);
+
+                if ($consultaDetalle === false) {
+                    error_log('Error SQL al consultar desglose de recibos: ' . print_r(sqlsrv_errors(), true));
+                    $error = 'Se consultaron los recibos, pero ocurrió un error al cargar el detalle de lo pagado.';
+                } else {
+                    while ($filaDetalle = sqlsrv_fetch_array($consultaDetalle, SQLSRV_FETCH_ASSOC)) {
+                        $numeroRecibo = (string)$filaDetalle['Numero_Recibo'];
+                        if (!isset($desglosePorRecibo[$numeroRecibo])) {
+                            $desglosePorRecibo[$numeroRecibo] = array();
+                        }
+                        $desglosePorRecibo[$numeroRecibo][] = $filaDetalle;
+                    }
+                    sqlsrv_free_stmt($consultaDetalle);
+                }
+            }
         }
     }
 }
@@ -151,9 +193,8 @@ if ($exportarExcel && !$error) {
     header('Pragma: no-cache');
     echo "\xEF\xBB\xBF";
     echo '<!doctype html><html><head><meta charset="UTF-8"><style>';
-    echo 'body{font-family:Arial,sans-serif}table{border-collapse:collapse;font-size:10pt}th,td{border:1px solid #666;padding:4px}th{background:#e9ecef}';
-    echo '</style></head><body>';
-    echo '<h2>Cable Tuy C.A. - Cuadre diario de cobranza</h2>';
+    echo 'body{font-family:Arial,sans-serif}table{border-collapse:collapse;font-size:10pt}th,td{border:1px solid #666;padding:4px}th{background:#e9ecef}.detalle{margin:4px 0 10px 24px}';
+    echo '</style></head><body><h2>Cable Tuy C.A. - Cuadre diario de cobranza</h2>';
     echo '<p>Fecha desde: ' . escaparCierre($fechaDesde) . ' &nbsp; Fecha hasta: ' . escaparCierre($fechaHasta) . '</p>';
     echo '<table><thead><tr><th>Num Cliente</th>';
     if ($mostrarZonas) {
@@ -165,18 +206,27 @@ if ($exportarExcel && !$error) {
         if ($mostrarZonas) {
             echo '<td>' . escaparCierre($cliente['deszona']) . '</td>';
         }
-        echo '<td>' . escaparCierre($cliente['razonsocial']) . '</td>';
-        echo '<td>' . escaparCierre($cliente['rifced']) . '</td>';
-        echo '<td>' . escaparCierre($cliente['Fecha_Ingreso']) . '</td>';
-        echo '<td>' . escaparCierre($cliente['cobrador']) . '</td>';
-        echo '<td>' . escaparCierre($cliente['nrocontrol']) . '</td>';
-        echo '<td>' . escaparCierre(formatoMonedaCierre($cliente['MontoUSD'])) . '</td>';
-        echo '<td>' . escaparCierre(formatoMonedaCierre($cliente['Descuento'])) . '</td>';
-        echo '<td>' . escaparCierre(formatoMonedaCierre($cliente['Monto_Registro'])) . '</td></tr>';
+        echo '<td>' . escaparCierre($cliente['razonsocial']) . '</td><td>' . escaparCierre($cliente['rifced']) . '</td>';
+        echo '<td>' . escaparCierre($cliente['Fecha_Ingreso']) . '</td><td>' . escaparCierre($cliente['cobrador']) . '</td>';
+        echo '<td>' . escaparCierre($cliente['nrocontrol']) . '</td><td>' . escaparCierre(formatoMonedaCierre($cliente['MontoUSD'])) . '</td>';
+        echo '<td>' . escaparCierre(formatoMonedaCierre($cliente['Descuento'])) . '</td><td>' . escaparCierre(formatoMonedaCierre($cliente['Monto_Registro'])) . '</td></tr>';
+        $numeroRecibo = (string)$cliente['Numero_Recibo'];
+        if (isset($desglosePorRecibo[$numeroRecibo]) && count($desglosePorRecibo[$numeroRecibo]) > 0) {
+            echo '<tr><td colspan="' . ($mostrarZonas ? '10' : '9') . '"><strong>Desglose del recibo ' . escaparCierre($numeroRecibo) . '</strong>';
+            echo '<table class="detalle"><thead><tr><th>Documento</th><th>Nota mensual</th><th>Línea</th><th>Código concepto</th><th>Subtotal</th><th>Descuento línea</th><th>Nota de crédito</th></tr></thead><tbody>';
+            foreach ($desglosePorRecibo[$numeroRecibo] as $detalle) {
+                echo '<tr><td>' . escaparCierre($detalle['Numero_Documento']) . '</td><td>' . escaparCierre($detalle['notnromensual']) . '</td>';
+                echo '<td>' . escaparCierre($detalle['lineafactura']) . '</td><td>' . escaparCierre($detalle['codconcep']) . '</td>';
+                echo '<td>' . escaparCierre(formatoMonedaCierre($detalle['subtotal'])) . '</td><td>' . escaparCierre(formatoMonedaCierre($detalle['dsctosubtotal'])) . '</td>';
+                echo '<td>' . escaparCierre(formatoMonedaCierre($detalle['ncrsubtotal'])) . '</td></tr>';
+            }
+            echo '</tbody></table></td></tr>';
+        } else {
+            echo '<tr><td colspan="' . ($mostrarZonas ? '10' : '9') . '">Sin detalle de notas/conceptos asociado.</td></tr>';
+        }
     }
-    echo '</tbody><tfoot><tr><th colspan="' . ($mostrarZonas ? '7' : '6') . '">Totales</th>';
-    echo '<th>' . escaparCierre(formatoMonedaCierre($totalMontoUsd)) . '</th>';
-    echo '<th>' . escaparCierre(formatoMonedaCierre($totalDescuento)) . '</th>';
+    echo '</tbody><tfoot><tr><th colspan="' . ($mostrarZonas ? '7' : '6') . '">Totales recibos</th>';
+    echo '<th>' . escaparCierre(formatoMonedaCierre($totalMontoUsd)) . '</th><th>' . escaparCierre(formatoMonedaCierre($totalDescuento)) . '</th>';
     echo '<th>' . escaparCierre(formatoMonedaCierre($totalMontoRegistro)) . '</th></tr></tfoot></table></body></html>';
     exit;
 }
@@ -192,107 +242,77 @@ if ($exportarExcel && !$error) {
         body { background-color: #f5f7fb; }
         .page-header { background: linear-gradient(135deg, #0d6efd, #0b5ed7); }
         .table thead th { white-space: nowrap; }
+        .fila-detalle { background-color: #f8f9fa; }
+        .tabla-detalle { font-size: .9rem; }
     </style>
 </head>
 <body>
     <header class="page-header text-white py-4 mb-4 shadow-sm">
-        <div class="container">
-            <h1 class="h2 mb-1">Cable Tuy C.A.</h1>
-            <p class="mb-0 opacity-75">Cuadre diario de cobranza</p>
-        </div>
+        <div class="container"><h1 class="h2 mb-1">Cable Tuy C.A.</h1><p class="mb-0 opacity-75">Cuadre diario de cobranza</p></div>
     </header>
-
     <main class="container pb-5">
-        <?php if ($error): ?>
-            <div class="alert alert-danger" role="alert"><?= escaparCierre($error) ?></div>
-        <?php endif; ?>
-
+        <?php if ($error): ?><div class="alert alert-danger" role="alert"><?= escaparCierre($error) ?></div><?php endif; ?>
         <section class="card shadow-sm mb-4">
             <div class="card-header bg-white py-3"><h2 class="h5 mb-0">Filtros del reporte</h2></div>
             <div class="card-body">
                 <form method="get" action="cierre_diario.php">
                     <input type="hidden" name="generar" value="1">
                     <div class="row g-3 align-items-end">
-                        <div class="col-12 col-sm-6 col-lg-3">
-                            <label for="fecha_desde" class="form-label">Fecha desde</label>
-                            <input type="date" class="form-control" id="fecha_desde" name="fecha_desde" value="<?= escaparCierre($fechaDesde) ?>" required>
-                        </div>
-                        <div class="col-12 col-sm-6 col-lg-3">
-                            <label for="fecha_hasta" class="form-label">Fecha hasta</label>
-                            <input type="date" class="form-control" id="fecha_hasta" name="fecha_hasta" value="<?= escaparCierre($fechaHasta) ?>" required>
-                        </div>
+                        <div class="col-12 col-sm-6 col-lg-3"><label for="fecha_desde" class="form-label">Fecha desde</label><input type="date" class="form-control" id="fecha_desde" name="fecha_desde" value="<?= escaparCierre($fechaDesde) ?>" required></div>
+                        <div class="col-12 col-sm-6 col-lg-3"><label for="fecha_hasta" class="form-label">Fecha hasta</label><input type="date" class="form-control" id="fecha_hasta" name="fecha_hasta" value="<?= escaparCierre($fechaHasta) ?>" required></div>
                         <div class="col-12 col-lg-4">
                             <label for="cobrador" class="form-label">Cobrador</label>
-                            <select class="form-select" id="cobrador" name="cobrador">
-                                <option value="">Todos</option>
+                            <select class="form-select" id="cobrador" name="cobrador"><option value="">Todos</option>
                                 <?php foreach ($cobradores as $filaCobrador): ?>
                                     <?php $codigoCobrador = trim((string)$filaCobrador['codcobrador']); ?>
                                     <option value="<?= escaparCierre($codigoCobrador) ?>"<?= $cobradorSeleccionado === $codigoCobrador ? ' selected' : '' ?>><?= escaparCierre($filaCobrador['nomcobrador']) ?></option>
                                 <?php endforeach; ?>
                             </select>
                         </div>
-                        <div class="col-12 col-lg-2">
-                            <div class="form-check mb-2">
-                                <input class="form-check-input" type="checkbox" id="mostrar_zonas" name="mostrar_zonas" value="1"<?= $mostrarZonas ? ' checked' : '' ?>>
-                                <label class="form-check-label" for="mostrar_zonas">Mostrar zonas</label>
-                            </div>
-                        </div>
+                        <div class="col-12 col-lg-2"><div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="mostrar_zonas" name="mostrar_zonas" value="1"<?= $mostrarZonas ? ' checked' : '' ?>><label class="form-check-label" for="mostrar_zonas">Mostrar zonas</label></div></div>
                     </div>
-                    <div class="d-flex flex-wrap gap-2 mt-4">
-                        <button type="submit" class="btn btn-primary">Generar</button>
-                        <button type="submit" name="exportar" value="excel" class="btn btn-success">Exportar a Excel</button>
-                        <a href="cierre_diario.php" class="btn btn-outline-secondary">Limpiar</a>
-                        <a href="index.php" class="btn btn-outline-primary">Volver al listado</a>
-                    </div>
+                    <div class="d-flex flex-wrap gap-2 mt-4"><button type="submit" class="btn btn-primary">Generar</button><button type="submit" name="exportar" value="excel" class="btn btn-success">Exportar a Excel</button><a href="cierre_diario.php" class="btn btn-outline-secondary">Limpiar</a><a href="index.php" class="btn btn-outline-primary">Volver al listado</a></div>
                 </form>
             </div>
         </section>
-
         <?php if ($busquedaRealizada && !$error): ?>
             <div class="row g-3 mb-3">
                 <div class="col-12 col-md-4"><div class="card shadow-sm h-100"><div class="card-body"><div class="text-secondary small">Recibos vigentes</div><div class="fs-3 fw-semibold"><?= count($clientes) ?></div></div></div></div>
                 <div class="col-12 col-md-4"><div class="card shadow-sm h-100"><div class="card-body"><div class="text-secondary small">Total descuento</div><div class="fs-3 fw-bold"><?= escaparCierre(formatoMonedaCierre($totalDescuento)) ?></div></div></div></div>
                 <div class="col-12 col-md-4"><div class="card shadow-sm h-100 border-primary"><div class="card-body"><div class="text-secondary small">Total monto registrado</div><div class="fs-3 fw-bold text-primary"><?= escaparCierre(formatoMonedaCierre($totalMontoRegistro)) ?></div></div></div></div>
             </div>
-
             <section class="card shadow-sm">
-                <div class="card-header bg-white py-3">
-                    <h2 class="h5 mb-1">Resultados del cierre</h2>
-                    <small class="text-secondary">Desde <?= escaparCierre($fechaDesde) ?> hasta <?= escaparCierre($fechaHasta) ?>. Se muestran recibos vigentes.</small>
-                </div>
+                <div class="card-header bg-white py-3"><h2 class="h5 mb-1">Resultados y desglose de pagos</h2><small class="text-secondary">Desde <?= escaparCierre($fechaDesde) ?> hasta <?= escaparCierre($fechaHasta) ?>. Se muestran recibos vigentes y sus conceptos/documentos aplicados.</small></div>
                 <div class="table-responsive">
                     <table class="table table-striped table-hover align-middle mb-0">
-                        <thead class="table-light"><tr>
-                            <th>Num Cliente</th>
-                            <?php if ($mostrarZonas): ?><th>Zona</th><?php endif; ?>
-                            <th>Razón social</th><th>RIF/Cédula</th><th>Fecha ingreso</th><th>Cobrador</th><th>Nro. control</th>
-                            <th class="text-end">Monto USD</th><th class="text-end">Descuento</th><th class="text-end">Monto registro</th>
-                        </tr></thead>
+                        <thead class="table-light"><tr><th>Num Cliente</th><?php if ($mostrarZonas): ?><th>Zona</th><?php endif; ?><th>Razón social</th><th>RIF/Cédula</th><th>Fecha ingreso</th><th>Cobrador</th><th>Nro. control</th><th class="text-end">Monto USD</th><th class="text-end">Descuento</th><th class="text-end">Monto registro</th></tr></thead>
                         <tbody>
                             <?php foreach ($clientes as $cliente): ?>
                                 <tr>
-                                    <td><?= escaparCierre($cliente['Num_Cliente']) ?></td>
-                                    <?php if ($mostrarZonas): ?><td><?= escaparCierre($cliente['deszona']) ?></td><?php endif; ?>
-                                    <td><?= escaparCierre($cliente['razonsocial']) ?></td>
-                                    <td><?= escaparCierre($cliente['rifced']) ?></td>
-                                    <td class="text-nowrap"><?= escaparCierre($cliente['Fecha_Ingreso']) ?></td>
-                                    <td><?= escaparCierre($cliente['cobrador']) ?></td>
-                                    <td><?= escaparCierre($cliente['nrocontrol']) ?></td>
-                                    <td class="text-end text-nowrap"><?= escaparCierre(formatoMonedaCierre($cliente['MontoUSD'])) ?></td>
-                                    <td class="text-end text-nowrap"><?= escaparCierre(formatoMonedaCierre($cliente['Descuento'])) ?></td>
-                                    <td class="text-end text-nowrap"><?= escaparCierre(formatoMonedaCierre($cliente['Monto_Registro'])) ?></td>
+                                    <td><?= escaparCierre($cliente['Num_Cliente']) ?></td><?php if ($mostrarZonas): ?><td><?= escaparCierre($cliente['deszona']) ?></td><?php endif; ?>
+                                    <td><?= escaparCierre($cliente['razonsocial']) ?></td><td><?= escaparCierre($cliente['rifced']) ?></td><td class="text-nowrap"><?= escaparCierre($cliente['Fecha_Ingreso']) ?></td>
+                                    <td><?= escaparCierre($cliente['cobrador']) ?></td><td><?= escaparCierre($cliente['nrocontrol']) ?></td><td class="text-end text-nowrap"><?= escaparCierre(formatoMonedaCierre($cliente['MontoUSD'])) ?></td>
+                                    <td class="text-end text-nowrap"><?= escaparCierre(formatoMonedaCierre($cliente['Descuento'])) ?></td><td class="text-end text-nowrap"><?= escaparCierre(formatoMonedaCierre($cliente['Monto_Registro'])) ?></td>
                                 </tr>
+                                <?php $numeroRecibo = (string)$cliente['Numero_Recibo']; ?>
+                                <tr class="fila-detalle"><td colspan="<?= $mostrarZonas ? '10' : '9' ?>">
+                                    <strong>Desglose de lo pagado — Recibo <?= escaparCierre($numeroRecibo) ?></strong>
+                                    <?php if (isset($desglosePorRecibo[$numeroRecibo]) && count($desglosePorRecibo[$numeroRecibo]) > 0): ?>
+                                        <div class="table-responsive mt-2"><table class="table table-sm table-bordered table-detalle mb-1">
+                                            <thead class="table-light"><tr><th>Documento</th><th>Número nota mensual</th><th>Línea factura</th><th>Código concepto</th><th class="text-end">Subtotal</th><th class="text-end">Descuento línea</th><th class="text-end">Nota de crédito</th></tr></thead>
+                                            <tbody><?php foreach ($desglosePorRecibo[$numeroRecibo] as $detalle): ?><tr>
+                                                <td><?= escaparCierre($detalle['Numero_Documento']) ?></td><td><?= escaparCierre($detalle['notnromensual']) ?></td><td><?= escaparCierre($detalle['lineafactura']) ?></td><td><?= escaparCierre($detalle['codconcep']) ?></td>
+                                                <td class="text-end"><?= escaparCierre(formatoMonedaCierre($detalle['subtotal'])) ?></td><td class="text-end"><?= escaparCierre(formatoMonedaCierre($detalle['dsctosubtotal'])) ?></td><td class="text-end"><?= escaparCierre(formatoMonedaCierre($detalle['ncrsubtotal'])) ?></td>
+                                            </tr><?php endforeach; ?></tbody>
+                                        </table></div>
+                                    <?php else: ?>
+                                        <div class="small text-secondary mt-1">No hay notas o conceptos detallados vinculados a este recibo.</div>
+                                    <?php endif; ?>
+                                </td></tr>
                             <?php endforeach; ?>
-                            <?php if (count($clientes) === 0): ?>
-                                <tr><td colspan="<?= $mostrarZonas ? '10' : '9' ?>" class="text-center text-secondary py-4">No se encontraron recibos vigentes para estos filtros.</td></tr>
-                            <?php endif; ?>
+                            <?php if (count($clientes) === 0): ?><tr><td colspan="<?= $mostrarZonas ? '10' : '9' ?>" class="text-center text-secondary py-4">No se encontraron recibos vigentes para estos filtros.</td></tr><?php endif; ?>
                         </tbody>
-                        <tfoot class="table-light"><tr>
-                            <th colspan="<?= $mostrarZonas ? '7' : '6' ?>">Totales</th>
-                            <th class="text-end"><?= escaparCierre(formatoMonedaCierre($totalMontoUsd)) ?></th>
-                            <th class="text-end"><?= escaparCierre(formatoMonedaCierre($totalDescuento)) ?></th>
-                            <th class="text-end"><?= escaparCierre(formatoMonedaCierre($totalMontoRegistro)) ?></th>
-                        </tr></tfoot>
+                        <tfoot class="table-light"><tr><th colspan="<?= $mostrarZonas ? '7' : '6' ?>">Totales recibos</th><th class="text-end"><?= escaparCierre(formatoMonedaCierre($totalMontoUsd)) ?></th><th class="text-end"><?= escaparCierre(formatoMonedaCierre($totalDescuento)) ?></th><th class="text-end"><?= escaparCierre(formatoMonedaCierre($totalMontoRegistro)) ?></th></tr></tfoot>
                     </table>
                 </div>
             </section>
