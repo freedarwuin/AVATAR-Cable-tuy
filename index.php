@@ -223,63 +223,14 @@ if (isset($_GET['exportar']) && ($_GET['exportar'] === 'excel' || $_GET['exporta
     header('Pragma: no-cache');
 
     echo "\xEF\xBB\xBF";
-    echo '<!doctype html><html><head><meta charset="UTF-8">';
-    echo '<style>
-        @page { size: 8.5in 11in; margin: 0.25in; }
-        body { font-family: Arial, sans-serif; }
-        table { width: 100%; border-collapse: collapse; font-size: 9pt; }
-        th, td { border: 1px solid #666; padding: 3px; }
-        thead { display: table-header-group; }
-        tr { page-break-inside: avoid; }
-        h2, h3, p { margin: 4px 0; }
-    </style>';
-    echo '<!--[if gte mso 9]>
-        <xml>
-            <x:ExcelWorkbook>
-                <x:ExcelWorksheets>
-                    <x:ExcelWorksheet>
-                        <x:Name>Reporte</x:Name>
-                        <x:WorksheetOptions>
-                            <x:Print>
-                                <x:ValidPrinterInfo/>
-                                <x:PaperSize>1</x:PaperSize>
-                                <x:HorizontalResolution>600</x:HorizontalResolution>
-                                <x:VerticalResolution>600</x:VerticalResolution>
-                            </x:Print>
-                            <x:FitToPage/>
-                            <x:PageSetup>
-                                <x:Layout x:Orientation="Landscape"/>
-                                <x:PageSize x:PaperSize="1"/>
-                                <x:FitWidth>1</x:FitWidth>
-                                <x:FitHeight>0</x:FitHeight>
-                            </x:PageSetup>
-                        </x:WorksheetOptions>
-                    </x:ExcelWorksheet>
-                </x:ExcelWorksheets>
-            </x:ExcelWorkbook>
-        </xml>
-    <![endif]-->';
-    echo '</head><body>';
+    echo '<!doctype html><html><head><meta charset="UTF-8"><style>@page{size:8.5in 11in;margin:.25in}body{font-family:Arial,sans-serif}table{width:100%;border-collapse:collapse;font-size:9pt}th,td{border:1px solid #666;padding:3px}thead{display:table-header-group}tr{page-break-inside:avoid}h2,h3,p{margin:4px 0}</style></head><body>'; 
     echo '<h2>' . escapar($nombreEmpresa) . '</h2>';
     echo '<p>Fecha de generación del reporte: ' . escapar($fechaGeneracion) . '</p>';
     echo '<h3>' . ($vistaSinNombre ? 'Contratos inactivos sin nombre' : 'Reporte de clientes') . '</h3>';
-    echo '<table><thead><tr>';
-    echo '<th>Contrato</th><th>Razón social</th><th>Sector</th><th>Ciudad</th><th>Estado</th><th>Estado Internet</th><th>Meses morosos</th><th>Deuda</th>';
-    echo '</tr></thead><tbody>';
-
+    echo '<table><thead><tr><th>Contrato</th><th>Razón social</th><th>Sector</th><th>Ciudad</th><th>Estado</th><th>Estado Internet</th><th>Meses morosos</th><th>Deuda</th></tr></thead><tbody>';
     foreach ($clientes as $cliente) {
-        echo '<tr>';
-        echo '<td>' . escapar($cliente['Num_Cliente']) . '</td>';
-        echo '<td>' . escapar($cliente['razonsocial']) . '</td>';
-        echo '<td>' . escapar($cliente['txtsector']) . '</td>';
-        echo '<td>' . escapar($cliente['txtciudad']) . '</td>';
-        echo '<td>' . escapar($cliente['Estado_Cliente']) . '</td>';
-        echo '<td>' . escapar($cliente['Estado_Cliente_Internet']) . '</td>';
-        echo '<td>' . escapar(isset($cliente['MesesMorosos']) ? (int)$cliente['MesesMorosos'] : 0) . '</td>';
-        echo '<td>' . escapar(formatoMoneda(isset($cliente['Deuda']) ? $cliente['Deuda'] : 0)) . '</td>';
-        echo '</tr>';
+        echo '<tr><td>' . escapar($cliente['Num_Cliente']) . '</td><td>' . escapar($cliente['razonsocial']) . '</td><td>' . escapar($cliente['txtsector']) . '</td><td>' . escapar($cliente['txtciudad']) . '</td><td>' . escapar($cliente['Estado_Cliente']) . '</td><td>' . escapar($cliente['Estado_Cliente_Internet']) . '</td><td>' . escapar(isset($cliente['MesesMorosos']) ? (int)$cliente['MesesMorosos'] : 0) . '</td><td>' . escapar(formatoMoneda(isset($cliente['Deuda']) ? $cliente['Deuda'] : 0)) . '</td></tr>';
     }
-
     echo '</tbody><tfoot><tr><th colspan="7">Total deuda según filtros</th><th>' . escapar(formatoMoneda($totalDeuda)) . '</th></tr></tfoot></table></body></html>';
     exit;
 }
@@ -294,33 +245,19 @@ if (isset($_GET['exportar']) && ($_GET['exportar'] === 'excel' || $_GET['exporta
     <style>
         body { background-color: #f5f7fb; }
         .page-header { background: linear-gradient(135deg, #0d6efd, #0b5ed7); }
-        .filtros-sectores {
-            display: grid;
-            grid-template-columns: repeat(4, minmax(160px, 1fr));
-            gap: 8px 14px;
-            max-height: 240px;
-            overflow-y: auto;
-            padding: 1rem;
-            background: #fff;
-            border: 1px solid #dee2e6;
-            border-radius: .5rem;
-        }
+        .filtros-sectores { display: grid; grid-template-columns: repeat(4, minmax(160px, 1fr)); gap: 8px 14px; max-height: 240px; overflow-y: auto; padding: 1rem; background: #fff; border: 1px solid #dee2e6; border-radius: .5rem; }
         .filtros-sectores .form-check { min-width: 0; }
         .filtros-sectores .form-check-label { overflow-wrap: anywhere; }
         .seleccionar-todos { font-weight: 600; }
         .table thead th { white-space: nowrap; }
-        @media (max-width: 992px) {
-            .filtros-sectores { grid-template-columns: repeat(3, minmax(150px, 1fr)); }
-        }
-        @media (max-width: 768px) {
-            .filtros-sectores { grid-template-columns: repeat(2, minmax(140px, 1fr)); }
-        }
-        @media (max-width: 480px) {
-            .filtros-sectores { grid-template-columns: 1fr; }
-        }
+        @media (max-width: 992px) { .filtros-sectores { grid-template-columns: repeat(3, minmax(150px, 1fr)); } }
+        @media (max-width: 768px) { .filtros-sectores { grid-template-columns: repeat(2, minmax(140px, 1fr)); } }
+        @media (max-width: 480px) { .filtros-sectores { grid-template-columns: 1fr; } }
     </style>
 </head>
 <body>
+    <?php require_once __DIR__ . '/menu.php'; ?>
+
     <header class="page-header text-white py-4 mb-4 shadow-sm">
         <div class="container">
             <h1 class="h2 mb-1"><?= escapar($nombreEmpresa) ?></h1>
@@ -330,23 +267,17 @@ if (isset($_GET['exportar']) && ($_GET['exportar'] === 'excel' || $_GET['exporta
     </header>
 
     <main class="container pb-5">
-        <?php if ($error): ?>
-            <div class="alert alert-danger" role="alert"><?= escapar($error) ?></div>
-        <?php endif; ?>
+        <?php if ($error): ?><div class="alert alert-danger" role="alert"><?= escapar($error) ?></div><?php endif; ?>
 
         <section class="card shadow-sm mb-4">
-            <div class="card-header bg-white py-3">
-                <h2 class="h5 mb-0">Filtros</h2>
-            </div>
+            <div class="card-header bg-white py-3"><h2 class="h5 mb-0">Filtros</h2></div>
             <div class="card-body">
                 <form method="get" id="formulario-filtros">
                     <input type="hidden" name="buscar" value="1">
                     <div class="row g-3 align-items-end mb-4">
                         <div class="col-12 col-lg-4">
                             <label for="q" class="form-label">Buscar</label>
-                            <input id="q" name="q" type="search" class="form-control" maxlength="100"
-                                   value="<?= escapar($valorBusqueda) ?>"
-                                   placeholder="Número, razón social, sector o ciudad">
+                            <input id="q" name="q" type="search" class="form-control" maxlength="100" value="<?= escapar($valorBusqueda) ?>" placeholder="Número, razón social, sector o ciudad">
                             <div class="form-text">Los resultados se actualizan al escribir.</div>
                         </div>
                         <div class="col-12 col-sm-6 col-lg-2">
@@ -356,9 +287,7 @@ if (isset($_GET['exportar']) && ($_GET['exportar'] === 'excel' || $_GET['exporta
                                 <option value="Activo"<?= $estadoFiltro === 'Activo' ? ' selected' : '' ?>>Activos</option>
                                 <option value="Inactivo"<?= $estadoFiltro === 'Inactivo' ? ' selected' : '' ?>>Inactivos</option>
                             </select>
-                            <?php if ($vistaSinNombre): ?>
-                                <input type="hidden" name="estado" value="Inactivo">
-                            <?php endif; ?>
+                            <?php if ($vistaSinNombre): ?><input type="hidden" name="estado" value="Inactivo"><?php endif; ?>
                         </div>
                         <div class="col-12 col-sm-6 col-lg-3">
                             <label for="vista" class="form-label">Tipo de listado</label>
@@ -371,14 +300,10 @@ if (isset($_GET['exportar']) && ($_GET['exportar'] === 'excel' || $_GET['exporta
                             <label class="form-label">Meses de morosidad</label>
                             <div class="input-group">
                                 <select id="morosidad_operador" name="morosidad_operador" class="form-select" style="max-width: 90px" aria-label="Operador de morosidad">
-                                    <?php foreach (array('=', '<=', '>=', '<', '>') as $operador): ?>
-                                        <option value="<?= $operador ?>"<?= $operadorMorosidad === $operador ? ' selected' : '' ?>><?= $operador ?></option>
-                                    <?php endforeach; ?>
+                                    <?php foreach (array('=', '<=', '>=', '<', '>') as $operador): ?><option value="<?= $operador ?>"<?= $operadorMorosidad === $operador ? ' selected' : '' ?>><?= $operador ?></option><?php endforeach; ?>
                                 </select>
                                 <select id="morosidad_meses" name="morosidad_meses" class="form-select" aria-label="Cantidad de meses morosos">
-                                    <?php for ($mes = 0; $mes <= 12; $mes++): ?>
-                                        <option value="<?= $mes ?>"<?= $mesesMorosidad === $mes ? ' selected' : '' ?>><?= $mes ?> <?= $mes === 1 ? 'mes' : 'meses' ?></option>
-                                    <?php endfor; ?>
+                                    <?php for ($mes = 0; $mes <= 12; $mes++): ?><option value="<?= $mes ?>"<?= $mesesMorosidad === $mes ? ' selected' : '' ?>><?= $mes ?> <?= $mes === 1 ? 'mes' : 'meses' ?></option><?php endfor; ?>
                                 </select>
                             </div>
                         </div>
@@ -386,19 +311,10 @@ if (isset($_GET['exportar']) && ($_GET['exportar'] === 'excel' || $_GET['exporta
 
                     <fieldset class="mb-4">
                         <legend class="fs-6 fw-semibold mb-2">Sectores</legend>
-                        <div class="form-check seleccionar-todos mb-2">
-                            <input type="checkbox" class="form-check-input" id="seleccionar-todos">
-                            <label class="form-check-label" for="seleccionar-todos">Seleccionar todas las zonas</label>
-                        </div>
+                        <div class="form-check seleccionar-todos mb-2"><input type="checkbox" class="form-check-input" id="seleccionar-todos"><label class="form-check-label" for="seleccionar-todos">Seleccionar todas las zonas</label></div>
                         <div class="filtros-sectores">
                             <?php foreach ($sectores as $indice => $sector): ?>
-                                <div class="form-check">
-                                    <input type="checkbox" class="form-check-input sector-checkbox"
-                                           id="sector-<?= (int)$indice ?>" name="sector[]"
-                                           value="<?= escapar($sector) ?>"
-                                           <?= isset($sectoresSeleccionados[$sector]) ? ' checked' : '' ?>>
-                                    <label class="form-check-label" for="sector-<?= (int)$indice ?>"><?= escapar($sector) ?></label>
-                                </div>
+                                <div class="form-check"><input type="checkbox" class="form-check-input sector-checkbox" id="sector-<?= (int)$indice ?>" name="sector[]" value="<?= escapar($sector) ?>"<?= isset($sectoresSeleccionados[$sector]) ? ' checked' : '' ?>><label class="form-check-label" for="sector-<?= (int)$indice ?>"><?= escapar($sector) ?></label></div>
                             <?php endforeach; ?>
                         </div>
                     </fieldset>
@@ -413,88 +329,37 @@ if (isset($_GET['exportar']) && ($_GET['exportar'] === 'excel' || $_GET['exporta
             </div>
         </section>
 
-        <?php if (!$busquedaRealizada && !$error): ?>
-            <div class="alert alert-info">Configura los filtros y pulsa <strong>Filtrar</strong> para ver los resultados. Al escribir en Buscar, la consulta se actualizará automáticamente.</div>
-        <?php endif; ?>
+        <?php if (!$busquedaRealizada && !$error): ?><div class="alert alert-info">Configura los filtros y pulsa <strong>Filtrar</strong> para ver los resultados.</div><?php endif; ?>
 
         <?php if ($busquedaRealizada || $error): ?>
             <div class="row g-3 mb-3">
-                <div class="col-12 col-md-6">
-                    <div class="card shadow-sm h-100">
-                        <div class="card-body">
-                            <div class="text-secondary small"><?= $vistaSinNombre ? 'Contratos inactivos sin nombre' : 'Clientes encontrados' ?></div>
-                            <div class="fs-3 fw-semibold"><?= count($clientes) ?></div>
-                        </div>
-                    </div>
-                </div>
-                <div class="col-12 col-md-6">
-                    <div class="card shadow-sm h-100 border-primary">
-                        <div class="card-body">
-                            <div class="text-secondary small">Total deuda según filtros</div>
-                            <div class="fs-3 fw-bold text-primary"><?= escapar(formatoMoneda($totalDeuda)) ?></div>
-                        </div>
-                    </div>
-                </div>
+                <div class="col-12 col-md-6"><div class="card shadow-sm h-100"><div class="card-body"><div class="text-secondary small"><?= $vistaSinNombre ? 'Contratos inactivos sin nombre' : 'Clientes encontrados' ?></div><div class="fs-3 fw-semibold"><?= count($clientes) ?></div></div></div></div>
+                <div class="col-12 col-md-6"><div class="card shadow-sm h-100 border-primary"><div class="card-body"><div class="text-secondary small">Total deuda según filtros</div><div class="fs-3 fw-bold text-primary"><?= escapar(formatoMoneda($totalDeuda)) ?></div></div></div></div>
             </div>
 
             <section class="card shadow-sm">
-                <div class="card-header bg-white py-3">
-                    <h2 class="h5 mb-0"><?= $vistaSinNombre ? 'Contratos para asignar' : 'Resultados' ?></h2>
-                    <?php if (!$vistaSinNombre): ?>
-                        <small class="text-secondary">Los contratos inactivos sin nombre se muestran aparte.</small>
-                    <?php endif; ?>
-                </div>
+                <div class="card-header bg-white py-3"><h2 class="h5 mb-0"><?= $vistaSinNombre ? 'Contratos para asignar' : 'Resultados' ?></h2><?php if (!$vistaSinNombre): ?><small class="text-secondary">Los contratos inactivos sin nombre se muestran aparte.</small><?php endif; ?></div>
                 <div class="table-responsive">
                     <table class="table table-striped table-hover align-middle mb-0">
-                        <thead class="table-light">
-                            <tr>
-                                <th>Contrato</th>
-                                <th>Razón social</th>
-                                <th>Sector</th>
-                                <th>Ciudad</th>
-                                <th>Estado</th>
-                                <th>Estado Internet</th>
-                                <th>Meses morosos</th>
-                                <th class="text-end">Deuda</th>
-                            </tr>
-                        </thead>
+                        <thead class="table-light"><tr><th>Contrato</th><th>Razón social</th><th>Sector</th><th>Ciudad</th><th>Estado</th><th>Estado Internet</th><th>Meses morosos</th><th class="text-end">Deuda</th></tr></thead>
                         <tbody>
                             <?php foreach ($clientes as $cliente): ?>
                                 <?php
                                 $meses = (int)(isset($cliente['MesesMorosos']) ? $cliente['MesesMorosos'] : 0);
-                                if ($meses === 0) {
-                                    $claseMorosidad = 'text-bg-success';
-                                } elseif ($meses === 1) {
-                                    $claseMorosidad = 'text-bg-warning';
-                                } elseif ($meses <= 3) {
-                                    $claseMorosidad = 'text-bg-danger';
-                                } else {
-                                    $claseMorosidad = 'text-bg-dark';
-                                }
+                                if ($meses === 0) { $claseMorosidad = 'text-bg-success'; }
+                                elseif ($meses === 1) { $claseMorosidad = 'text-bg-warning'; }
+                                elseif ($meses <= 3) { $claseMorosidad = 'text-bg-danger'; }
+                                else { $claseMorosidad = 'text-bg-dark'; }
                                 ?>
                                 <tr>
-                                    <td><?= escapar($cliente['Num_Cliente']) ?></td>
-                                    <td><?= escapar($cliente['razonsocial']) ?></td>
-                                    <td><?= escapar($cliente['txtsector']) ?></td>
-                                    <td><?= escapar($cliente['txtciudad']) ?></td>
-                                    <td>
-                                        <span class="badge <?= $cliente['Estado_Cliente'] === 'Activo' ? 'text-bg-success' : 'text-bg-secondary' ?>">
-                                            <?= escapar($cliente['Estado_Cliente']) ?>
-                                        </span>
-                                    </td>
+                                    <td><?= escapar($cliente['Num_Cliente']) ?></td><td><?= escapar($cliente['razonsocial']) ?></td><td><?= escapar($cliente['txtsector']) ?></td><td><?= escapar($cliente['txtciudad']) ?></td>
+                                    <td><span class="badge <?= $cliente['Estado_Cliente'] === 'Activo' ? 'text-bg-success' : 'text-bg-secondary' ?>"><?= escapar($cliente['Estado_Cliente']) ?></span></td>
                                     <td><?= escapar($cliente['Estado_Cliente_Internet']) ?></td>
                                     <td><span class="badge <?= $claseMorosidad ?>"><?= $meses ?> <?= $meses === 1 ? 'mes' : 'meses' ?></span></td>
                                     <td class="text-end text-nowrap"><?= escapar(formatoMoneda(isset($cliente['Deuda']) ? $cliente['Deuda'] : 0)) ?></td>
                                 </tr>
                             <?php endforeach; ?>
-
-                            <?php if (count($clientes) === 0): ?>
-                                <tr>
-                                    <td colspan="8" class="text-center text-secondary py-4">
-                                        <?= $error ? 'Sin resultados disponibles.' : 'No se encontraron contratos para estos filtros.' ?>
-                                    </td>
-                                </tr>
-                            <?php endif; ?>
+                            <?php if (count($clientes) === 0): ?><tr><td colspan="8" class="text-center text-secondary py-4"><?= $error ? 'Sin resultados disponibles.' : 'No se encontraron contratos para estos filtros.' ?></td></tr><?php endif; ?>
                         </tbody>
                     </table>
                 </div>
@@ -502,6 +367,7 @@ if (isset($_GET['exportar']) && ($_GET['exportar'] === 'excel' || $_GET['exporta
         <?php endif; ?>
     </main>
 
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
     <script>
         (function () {
             var seleccionarTodos = document.getElementById('seleccionar-todos');
@@ -512,33 +378,20 @@ if (isset($_GET['exportar']) && ($_GET['exportar'] === 'excel' || $_GET['exporta
 
             function actualizarSeleccionTodos() {
                 var marcados = 0;
-                for (var i = 0; i < sectores.length; i++) {
-                    if (sectores[i].checked) {
-                        marcados++;
-                    }
-                }
+                for (var i = 0; i < sectores.length; i++) { if (sectores[i].checked) { marcados++; } }
                 seleccionarTodos.checked = (marcados === sectores.length && sectores.length > 0);
                 seleccionarTodos.indeterminate = (marcados > 0 && marcados < sectores.length);
             }
 
             seleccionarTodos.addEventListener('change', function () {
-                for (var i = 0; i < sectores.length; i++) {
-                    sectores[i].checked = seleccionarTodos.checked;
-                }
+                for (var i = 0; i < sectores.length; i++) { sectores[i].checked = seleccionarTodos.checked; }
                 seleccionarTodos.indeterminate = false;
             });
-
-            for (var i = 0; i < sectores.length; i++) {
-                sectores[i].addEventListener('change', actualizarSeleccionTodos);
-            }
-
+            for (var i = 0; i < sectores.length; i++) { sectores[i].addEventListener('change', actualizarSeleccionTodos); }
             campoBusqueda.addEventListener('input', function () {
                 window.clearTimeout(temporizadorBusqueda);
-                temporizadorBusqueda = window.setTimeout(function () {
-                    formulario.submit();
-                }, 500);
+                temporizadorBusqueda = window.setTimeout(function () { formulario.submit(); }, 500);
             });
-
             actualizarSeleccionTodos();
         }());
     </script>
