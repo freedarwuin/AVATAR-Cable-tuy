@@ -26,9 +26,34 @@ function ejecutarSqlsrv($conexion, $sql, $parametros)
     return $sentencia;
 }
 
+function expresionNombreCliente()
+{
+    return "COALESCE(NULLIF(LTRIM(RTRIM(c.[razonsocial])), ''), "
+        . "NULLIF(LTRIM(RTRIM(ISNULL(c.[Nombre1], '') + ' ' + ISNULL(c.[Nombre2], '') + ' ' "
+        . "+ ISNULL(c.[Apellido1], '') + ' ' + ISNULL(c.[Apellido2], ''))), ''), 'Sin nombre')";
+}
+
+function condicionBusqueda($alias, $clave)
+{
+    $nombreCompleto = "LTRIM(RTRIM(ISNULL(c.[Nombre1], '') + ' ' + ISNULL(c.[Nombre2], '') + ' ' "
+        . "+ ISNULL(c.[Apellido1], '') + ' ' + ISNULL(c.[Apellido2], '')))";
+
+    return '(CAST(' . $alias . '.[nrocontrolimp] AS NVARCHAR(255)) LIKE ?'
+        . ' OR CAST(' . $alias . '.' . $clave . ' AS NVARCHAR(30)) LIKE ?'
+        . ' OR CAST(c.[Numero_Contrato] AS NVARCHAR(30)) LIKE ?'
+        . ' OR c.[razonsocial] LIKE ?'
+        . ' OR ' . $nombreCompleto . ' LIKE ?)';
+}
+
+function parametrosBusqueda($busqueda)
+{
+    $patron = '%' . $busqueda . '%';
+    return array($patron, $patron, $patron, $patron, $patron);
+}
+
 $tablas = array(
-    'notascobro' => array('tabla' => 'notascobro', 'clave' => 'notnro'),
-    'recibos' => array('tabla' => 'recibos', 'clave' => 'Numero_Recibo')
+    'notascobro' => array('tabla' => 'notascobro', 'alias' => 'n', 'clave' => '[notnro]'),
+    'recibos' => array('tabla' => 'recibos', 'alias' => 'r', 'clave' => '[Numero_Recibo]')
 );
 $error = null;
 $mensaje = null;
@@ -59,7 +84,7 @@ try {
             throw new RuntimeException('La sesión del formulario no es válida. Recarga la página.');
         }
         if ($busqueda === '' || mb_strlen($busqueda, 'UTF-8') > 100) {
-            throw new RuntimeException('Escribe un identificador válido antes de eliminar.');
+            throw new RuntimeException('Escribe un número, contrato o nombre válido antes de eliminar.');
         }
         if (sqlsrv_begin_transaction($conn) === false) {
             throw new RuntimeException('No se pudo iniciar la transacción.');
@@ -86,12 +111,16 @@ try {
                 continue;
             }
 
-            $tablaSql = '[dbo].[' . str_replace(']', ']]', $config['tabla']) . ']';
-            $claveSql = '[' . str_replace(']', ']]', $config['clave']) . ']';
-            $sqlVerificar = 'SELECT TOP (100) ' . $claveSql
-                . ' FROM ' . $tablaSql
-                . ' WHERE CAST([nrocontrolimp] AS NVARCHAR(255)) LIKE ? ORDER BY ' . $claveSql;
-            $verificar = ejecutarSqlsrv($conn, $sqlVerificar, array('%' . $busqueda . '%'));
+            $tablaSql = '[dbo].[' . $config['tabla'] . ']';
+            $alias = $config['alias'];
+            $clave = $config['clave'];
+            $condicion = condicionBusqueda($alias, $clave);
+            $sqlVerificar = 'SELECT TOP (100) ' . $alias . '.' . $clave
+                . ' FROM ' . $tablaSql . ' AS ' . $alias
+                . ' INNER JOIN [dbo].[clientes] AS c ON c.[Num_Cliente] = ' . $alias . '.[Num_Cliente]'
+                . ' WHERE ' . $condicion
+                . ' ORDER BY ' . $alias . '.' . $clave;
+            $verificar = ejecutarSqlsrv($conn, $sqlVerificar, parametrosBusqueda($busqueda));
             $idsVisibles = array();
             while ($fila = sqlsrv_fetch_array($verificar, SQLSRV_FETCH_NUMERIC)) {
                 $idsVisibles[] = (string)$fila[0];
@@ -104,12 +133,9 @@ try {
             }
 
             $marcadores = array_fill(0, count($idsAEliminar), '?');
-            $parametros = $idsAEliminar;
-            $parametros[] = '%' . $busqueda . '%';
             $sqlEliminar = 'DELETE FROM ' . $tablaSql
-                . ' WHERE ' . $claveSql . ' IN (' . implode(', ', $marcadores) . ')'
-                . ' AND CAST([nrocontrolimp] AS NVARCHAR(255)) LIKE ?';
-            $eliminar = ejecutarSqlsrv($conn, $sqlEliminar, $parametros);
+                . ' WHERE ' . $config['clave'] . ' IN (' . implode(', ', $marcadores) . ')';
+            $eliminar = ejecutarSqlsrv($conn, $sqlEliminar, $idsAEliminar);
             $eliminados[$nombre] = sqlsrv_rows_affected($eliminar);
         }
 
@@ -129,14 +155,19 @@ try {
             throw new RuntimeException('La búsqueda no puede superar 100 caracteres.');
         }
         foreach ($tablas as $nombre => $config) {
-            $tablaSql = '[dbo].[' . str_replace(']', ']]', $config['tabla']) . ']';
-            $claveSql = '[' . str_replace(']', ']]', $config['clave']) . ']';
-            $sql = 'SELECT TOP (100) ' . $claveSql . ' AS [id], '
-                . 'CAST([nrocontrolimp] AS NVARCHAR(255)) AS [control] '
-                . 'FROM ' . $tablaSql
-                . ' WHERE CAST([nrocontrolimp] AS NVARCHAR(255)) LIKE ?'
-                . ' ORDER BY ' . $claveSql;
-            $consulta = ejecutarSqlsrv($conn, $sql, array('%' . $busqueda . '%'));
+            $tablaSql = '[dbo].[' . $config['tabla'] . ']';
+            $alias = $config['alias'];
+            $clave = $config['clave'];
+            $condicion = condicionBusqueda($alias, $clave);
+            $sql = 'SELECT TOP (100) ' . $alias . '.' . $clave . ' AS [id], '
+                . 'CAST(' . $alias . '.[nrocontrolimp] AS NVARCHAR(255)) AS [control], '
+                'c.[Numero_Contrato] AS [contrato], '
+                . expresionNombreCliente() . ' AS [cliente] '
+                . 'FROM ' . $tablaSql . ' AS ' . $alias
+                . ' INNER JOIN [dbo].[clientes] AS c ON c.[Num_Cliente] = ' . $alias . '.[Num_Cliente]'
+                . ' WHERE ' . $condicion
+                . ' ORDER BY ' . $alias . '.' . $clave;
+            $consulta = ejecutarSqlsrv($conn, $sql, parametrosBusqueda($busqueda));
             $resultados[$nombre] = array();
             while ($fila = sqlsrv_fetch_array($consulta, SQLSRV_FETCH_ASSOC)) {
                 $resultados[$nombre][] = $fila;
@@ -175,7 +206,7 @@ try {
     <header class="page-header text-white py-4 mb-4 shadow-sm">
         <div class="container">
             <h1 class="h2 mb-1">Buscar factura anulada</h1>
-            <p class="mb-0 opacity-75">Consulta registros por número de control y revisa antes de eliminar.</p>
+            <p class="mb-0 opacity-75">Busca por número de control, número de contrato o nombre del cliente.</p>
         </div>
     </header>
 
@@ -210,9 +241,10 @@ try {
                 <form method="get">
                     <div class="row g-3 align-items-end">
                         <div class="col-12 col-md-8">
-                            <label for="q" class="form-label">Número de control, factura o identificador fiscal</label>
+                            <label for="q" class="form-label">Número de control, contrato o nombre del cliente</label>
                             <input id="q" name="q" class="form-control" maxlength="100"
-                                   value="<?= escapar($busqueda) ?>" placeholder="Ej.: 044072, 049208 o 1FC7002467" required>
+                                   value="<?= escapar($busqueda) ?>" placeholder="Ej.: 044072, número de contrato o Josefin Carmona" required>
+                            <div class="form-text">Los resultados incluyen el número de contrato y el nombre asociado al cliente.</div>
                         </div>
                         <div class="col-12 col-md-4 d-flex gap-2">
                             <button type="submit" class="btn btn-primary">Buscar</button>
@@ -247,6 +279,8 @@ try {
                                             <th scope="col">Seleccionar</th>
                                             <th scope="col">ID</th>
                                             <th scope="col">Número de control</th>
+                                            <th scope="col">Número de contrato</th>
+                                            <th scope="col">Cliente</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -260,6 +294,8 @@ try {
                                                 </td>
                                                 <td><?= escapar($fila['id']) ?></td>
                                                 <td><?= escapar($fila['control']) ?></td>
+                                                <td><?= escapar($fila['contrato']) ?></td>
+                                                <td><?= escapar($fila['cliente']) ?></td>
                                             </tr>
                                         <?php endforeach; ?>
                                     </tbody>
