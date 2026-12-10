@@ -29,6 +29,23 @@ function fechaValidaCierre($fecha)
     return checkdate((int)$partes[2], (int)$partes[3], (int)$partes[1]);
 }
 
+function mesAnioCierre($fecha)
+{
+    if ($fecha instanceof DateTimeInterface) {
+        $mes = (int)$fecha->format('n');
+        $anio = $fecha->format('Y');
+    } else {
+        $marcaTiempo = strtotime((string)$fecha);
+        if ($marcaTiempo === false) {
+            return 'Mes no disponible';
+        }
+        $mes = (int)date('n', $marcaTiempo);
+        $anio = date('Y', $marcaTiempo);
+    }
+    $meses = array(1 => 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre');
+    return $meses[$mes] . ' ' . $anio;
+}
+
 $fechaHoy = date('Y-m-d');
 $fechaDesde = isset($_GET['fecha_desde']) ? trim((string)$_GET['fecha_desde']) : $fechaHoy;
 $fechaHasta = isset($_GET['fecha_hasta']) ? trim((string)$_GET['fecha_hasta']) : $fechaHoy;
@@ -123,7 +140,6 @@ if (!function_exists('sqlsrv_query')) {
                 $totalMontoRegistro = round($totalMontoRegistro, 2);
             }
 
-            /* Monto aplicado y fechas/saldos de la nota mensual; conceptos de cada documento. */
             if (!$error) {
                 $sqlDetalle = "
                     SELECT r.Numero_Recibo,
@@ -138,8 +154,14 @@ if (!function_exists('sqlsrv_query')) {
                            dn.codconcep,
                            cp.condesc AS Concepto,
                            dn.subtotal,
+                           dn.porcimpuesto AS PorcentajeIVA,
+                           ROUND(ISNULL(dn.subtotal, 0) * ISNULL(dn.porcimpuesto, 0) / 100.0, 2) AS MontoIVA,
                            dn.dsctosubtotal,
-                           dn.ncrsubtotal
+                           dn.ncrsubtotal,
+                           ROUND(ISNULL(dn.subtotal, 0)
+                               + (ISNULL(dn.subtotal, 0) * ISNULL(dn.porcimpuesto, 0) / 100.0)
+                               - ISNULL(dn.dsctosubtotal, 0)
+                               - ISNULL(dn.ncrsubtotal, 0), 2) AS TotalConIVA
                     FROM dbo.recibos AS r
                     INNER JOIN dbo.notasrecibos AS nr ON nr.Numero_Recibo = r.Numero_Recibo
                     INNER JOIN dbo.detnotascobro AS dn ON dn.notnro = nr.Numero_Documento
@@ -201,10 +223,10 @@ if ($exportarExcel && !$error) {
         if (isset($desglosePorRecibo[$numeroRecibo]) && count($desglosePorRecibo[$numeroRecibo])) {
             foreach ($desglosePorRecibo[$numeroRecibo] as $documento) {
                 $resumen = $documento['resumen'];
-                echo '<p class="subtitulo"><strong>Documento ' . escaparCierre($resumen['Numero_Documento']) . '</strong> — Nota mensual ' . escaparCierre($resumen['notnromensual']) . ' — Aplicado en este recibo: ' . escaparCierre(formatoMonedaCierre($resumen['Monto_Aplicado'])) . ' — Factura: ' . escaparCierre($resumen['FechaFactura']) . ' — Vence: ' . escaparCierre($resumen['FechaVencimiento']) . ' — Total mensual: ' . escaparCierre(formatoMonedaCierre($resumen['TotalNotaMensual'])) . ' — Saldo actual: ' . escaparCierre(formatoMonedaCierre($resumen['SaldoActual'])) . '</p>';
-                echo '<table class="detalle"><thead><tr><th>Línea</th><th>Código</th><th>Concepto pagado</th><th>Subtotal concepto</th><th>Descuento línea</th><th>Nota de crédito</th></tr></thead><tbody>';
+                echo '<p class="subtitulo"><strong>Documento ' . escaparCierre($resumen['Numero_Documento']) . '</strong> — Mes pagado: ' . escaparCierre(mesAnioCierre($resumen['FechaFactura'])) . ' — Nota mensual ' . escaparCierre($resumen['notnromensual']) . ' — Aplicado en recibo: ' . escaparCierre(formatoMonedaCierre($resumen['Monto_Aplicado'])) . ' — Vence: ' . escaparCierre($resumen['FechaVencimiento']) . ' — Saldo actual: ' . escaparCierre(formatoMonedaCierre($resumen['SaldoActual'])) . '</p>';
+                echo '<table class="detalle"><thead><tr><th>Línea</th><th>Código</th><th>Concepto pagado</th><th>Subtotal sin IVA</th><th>% IVA</th><th>IVA</th><th>Descuento</th><th>Nota de crédito</th><th>Total con IVA</th></tr></thead><tbody>';
                 foreach ($documento['conceptos'] as $detalle) {
-                    echo '<tr><td>' . escaparCierre($detalle['lineafactura']) . '</td><td>' . escaparCierre($detalle['codconcep']) . '</td><td>' . escaparCierre($detalle['Concepto']) . '</td><td>' . escaparCierre(formatoMonedaCierre($detalle['subtotal'])) . '</td><td>' . escaparCierre(formatoMonedaCierre($detalle['dsctosubtotal'])) . '</td><td>' . escaparCierre(formatoMonedaCierre($detalle['ncrsubtotal'])) . '</td></tr>';
+                    echo '<tr><td>' . escaparCierre($detalle['lineafactura']) . '</td><td>' . escaparCierre($detalle['codconcep']) . '</td><td>' . escaparCierre($detalle['Concepto']) . '</td><td>' . escaparCierre(formatoMonedaCierre($detalle['subtotal'])) . '</td><td>' . escaparCierre(formatoMonedaCierre($detalle['PorcentajeIVA'])) . '%</td><td>' . escaparCierre(formatoMonedaCierre($detalle['MontoIVA'])) . '</td><td>' . escaparCierre(formatoMonedaCierre($detalle['dsctosubtotal'])) . '</td><td>' . escaparCierre(formatoMonedaCierre($detalle['ncrsubtotal'])) . '</td><td>' . escaparCierre(formatoMonedaCierre($detalle['TotalConIVA'])) . '</td></tr>';
                 }
                 echo '</tbody></table>';
             }
@@ -259,7 +281,7 @@ if ($exportarExcel && !$error) {
             <div class="col-12 col-md-4"><div class="card shadow-sm h-100 border-primary"><div class="card-body"><div class="text-secondary small">Total monto registrado</div><div class="fs-3 fw-bold text-primary"><?= escaparCierre(formatoMonedaCierre($totalMontoRegistro)) ?></div></div></div></div>
         </div>
         <section class="card shadow-sm">
-            <div class="card-header bg-white py-3"><h2 class="h5 mb-1">Resultados y desglose de pagos</h2><small class="text-secondary">Desde <?= escaparCierre($fechaDesde) ?> hasta <?= escaparCierre($fechaHasta) ?>. El saldo mostrado es el saldo actual de la nota.</small></div>
+            <div class="card-header bg-white py-3"><h2 class="h5 mb-1">Resultados y desglose de pagos</h2><small class="text-secondary">Desde <?= escaparCierre($fechaDesde) ?> hasta <?= escaparCierre($fechaHasta) ?>. Se muestra el mes facturado y el IVA calculado desde subtotal × porcentaje.</small></div>
             <div class="table-responsive"><table class="table table-striped table-hover align-middle mb-0">
                 <thead class="table-light"><tr><th>Num Cliente</th><?php if ($mostrarZonas): ?><th>Zona</th><?php endif; ?><th>Razón social</th><th>RIF/Cédula</th><th>Fecha ingreso</th><th>Cobrador</th><th>Nro. control</th><th class="text-end">Monto USD</th><th class="text-end">Descuento</th><th class="text-end">Monto registro</th></tr></thead>
                 <tbody>
@@ -271,10 +293,10 @@ if ($exportarExcel && !$error) {
                                 <?php foreach ($desglosePorRecibo[$numeroRecibo] as $documento): ?>
                                     <?php $resumen = $documento['resumen']; ?>
                                     <div class="mt-2 p-2 bg-white border rounded">
-                                        <div><strong>Documento <?= escaparCierre($resumen['Numero_Documento']) ?></strong> | Nota mensual <?= escaparCierre($resumen['notnromensual']) ?> | Aplicado en este recibo: <strong><?= escaparCierre(formatoMonedaCierre($resumen['Monto_Aplicado'])) ?></strong></div>
+                                        <div><strong>Documento <?= escaparCierre($resumen['Numero_Documento']) ?></strong> | Mes pagado: <strong><?= escaparCierre(mesAnioCierre($resumen['FechaFactura'])) ?></strong> | Nota mensual <?= escaparCierre($resumen['notnromensual']) ?> | Aplicado en recibo: <strong><?= escaparCierre(formatoMonedaCierre($resumen['Monto_Aplicado'])) ?></strong></div>
                                         <div class="small text-secondary">Factura: <?= escaparCierre($resumen['FechaFactura']) ?> | Vencimiento: <?= escaparCierre($resumen['FechaVencimiento']) ?> | Total mensual: <?= escaparCierre(formatoMonedaCierre($resumen['TotalNotaMensual'])) ?> | Saldo actual: <?= escaparCierre(formatoMonedaCierre($resumen['SaldoActual'])) ?></div>
-                                        <div class="table-responsive mt-2"><table class="table table-sm table-bordered tabla-detalle mb-0"><thead class="table-light"><tr><th>Línea</th><th>Código</th><th>Concepto pagado</th><th class="text-end">Subtotal concepto</th><th class="text-end">Descuento línea</th><th class="text-end">Nota de crédito</th></tr></thead><tbody>
-                                            <?php foreach ($documento['conceptos'] as $detalle): ?><tr><td><?= escaparCierre($detalle['lineafactura']) ?></td><td><?= escaparCierre($detalle['codconcep']) ?></td><td><?= escaparCierre($detalle['Concepto']) ?></td><td class="text-end"><?= escaparCierre(formatoMonedaCierre($detalle['subtotal'])) ?></td><td class="text-end"><?= escaparCierre(formatoMonedaCierre($detalle['dsctosubtotal'])) ?></td><td class="text-end"><?= escaparCierre(formatoMonedaCierre($detalle['ncrsubtotal'])) ?></td></tr><?php endforeach; ?>
+                                        <div class="table-responsive mt-2"><table class="table table-sm table-bordered tabla-detalle mb-0"><thead class="table-light"><tr><th>Línea</th><th>Código</th><th>Concepto pagado</th><th class="text-end">Subtotal sin IVA</th><th class="text-end">% IVA</th><th class="text-end">IVA</th><th class="text-end">Descuento</th><th class="text-end">Nota de crédito</th><th class="text-end">Total con IVA</th></tr></thead><tbody>
+                                            <?php foreach ($documento['conceptos'] as $detalle): ?><tr><td><?= escaparCierre($detalle['lineafactura']) ?></td><td><?= escaparCierre($detalle['codconcep']) ?></td><td><?= escaparCierre($detalle['Concepto']) ?></td><td class="text-end"><?= escaparCierre(formatoMonedaCierre($detalle['subtotal'])) ?></td><td class="text-end"><?= escaparCierre(formatoMonedaCierre($detalle['PorcentajeIVA'])) ?>%</td><td class="text-end"><?= escaparCierre(formatoMonedaCierre($detalle['MontoIVA'])) ?></td><td class="text-end"><?= escaparCierre(formatoMonedaCierre($detalle['dsctosubtotal'])) ?></td><td class="text-end"><?= escaparCierre(formatoMonedaCierre($detalle['ncrsubtotal'])) ?></td><td class="text-end fw-semibold"><?= escaparCierre(formatoMonedaCierre($detalle['TotalConIVA'])) ?></td></tr><?php endforeach; ?>
                                         </tbody></table></div>
                                     </div>
                                 <?php endforeach; ?>
