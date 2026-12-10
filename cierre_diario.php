@@ -139,7 +139,7 @@ if (!function_exists('sqlsrv_query')) {
                 $totalMontoRegistro = round($totalMontoRegistro, 2);
             }
 
-            /* Detalle de lo cancelado por recibo, nota mensual y concepto facturado. */
+            /* Detalle de notas mensuales y descripciones legibles del catálogo de conceptos. */
             if (!$error) {
                 $sqlDetalle = "
                     SELECT
@@ -148,6 +148,7 @@ if (!function_exists('sqlsrv_query')) {
                         dn.notnromensual,
                         dn.lineafactura,
                         dn.codconcep,
+                        cp.condesc AS Concepto,
                         dn.subtotal,
                         dn.dsctosubtotal,
                         dn.ncrsubtotal
@@ -156,6 +157,8 @@ if (!function_exists('sqlsrv_query')) {
                         ON nr.Numero_Recibo = r.Numero_Recibo
                     INNER JOIN dbo.detnotascobro AS dn
                         ON dn.notnro = nr.Numero_Documento
+                    LEFT JOIN dbo.conceptospago AS cp
+                        ON cp.codconcep = dn.codconcep
                     WHERE r.Fecha_Ingreso >= CAST(? AS date)
                       AND r.Fecha_Ingreso < DATEADD(day, 1, CAST(? AS date))
                       AND r.estadorecibo = 'V'
@@ -213,10 +216,10 @@ if ($exportarExcel && !$error) {
         $numeroRecibo = (string)$cliente['Numero_Recibo'];
         if (isset($desglosePorRecibo[$numeroRecibo]) && count($desglosePorRecibo[$numeroRecibo]) > 0) {
             echo '<tr><td colspan="' . ($mostrarZonas ? '10' : '9') . '"><strong>Desglose del recibo ' . escaparCierre($numeroRecibo) . '</strong>';
-            echo '<table class="detalle"><thead><tr><th>Documento</th><th>Nota mensual</th><th>Línea</th><th>Código concepto</th><th>Subtotal</th><th>Descuento línea</th><th>Nota de crédito</th></tr></thead><tbody>';
+            echo '<table class="detalle"><thead><tr><th>Documento</th><th>Nota mensual</th><th>Línea</th><th>Código</th><th>Concepto pagado</th><th>Subtotal</th><th>Descuento línea</th><th>Nota de crédito</th></tr></thead><tbody>';
             foreach ($desglosePorRecibo[$numeroRecibo] as $detalle) {
                 echo '<tr><td>' . escaparCierre($detalle['Numero_Documento']) . '</td><td>' . escaparCierre($detalle['notnromensual']) . '</td>';
-                echo '<td>' . escaparCierre($detalle['lineafactura']) . '</td><td>' . escaparCierre($detalle['codconcep']) . '</td>';
+                echo '<td>' . escaparCierre($detalle['lineafactura']) . '</td><td>' . escaparCierre($detalle['codconcep']) . '</td><td>' . escaparCierre($detalle['Concepto']) . '</td>';
                 echo '<td>' . escaparCierre(formatoMonedaCierre($detalle['subtotal'])) . '</td><td>' . escaparCierre(formatoMonedaCierre($detalle['dsctosubtotal'])) . '</td>';
                 echo '<td>' . escaparCierre(formatoMonedaCierre($detalle['ncrsubtotal'])) . '</td></tr>';
             }
@@ -282,7 +285,7 @@ if ($exportarExcel && !$error) {
                 <div class="col-12 col-md-4"><div class="card shadow-sm h-100 border-primary"><div class="card-body"><div class="text-secondary small">Total monto registrado</div><div class="fs-3 fw-bold text-primary"><?= escaparCierre(formatoMonedaCierre($totalMontoRegistro)) ?></div></div></div></div>
             </div>
             <section class="card shadow-sm">
-                <div class="card-header bg-white py-3"><h2 class="h5 mb-1">Resultados y desglose de pagos</h2><small class="text-secondary">Desde <?= escaparCierre($fechaDesde) ?> hasta <?= escaparCierre($fechaHasta) ?>. Se muestran recibos vigentes y sus conceptos/documentos aplicados.</small></div>
+                <div class="card-header bg-white py-3"><h2 class="h5 mb-1">Resultados y desglose de pagos</h2><small class="text-secondary">Desde <?= escaparCierre($fechaDesde) ?> hasta <?= escaparCierre($fechaHasta) ?>. Se muestran recibos vigentes y los conceptos cancelados.</small></div>
                 <div class="table-responsive">
                     <table class="table table-striped table-hover align-middle mb-0">
                         <thead class="table-light"><tr><th>Num Cliente</th><?php if ($mostrarZonas): ?><th>Zona</th><?php endif; ?><th>Razón social</th><th>RIF/Cédula</th><th>Fecha ingreso</th><th>Cobrador</th><th>Nro. control</th><th class="text-end">Monto USD</th><th class="text-end">Descuento</th><th class="text-end">Monto registro</th></tr></thead>
@@ -298,10 +301,10 @@ if ($exportarExcel && !$error) {
                                 <tr class="fila-detalle"><td colspan="<?= $mostrarZonas ? '10' : '9' ?>">
                                     <strong>Desglose de lo pagado — Recibo <?= escaparCierre($numeroRecibo) ?></strong>
                                     <?php if (isset($desglosePorRecibo[$numeroRecibo]) && count($desglosePorRecibo[$numeroRecibo]) > 0): ?>
-                                        <div class="table-responsive mt-2"><table class="table table-sm table-bordered table-detalle mb-1">
-                                            <thead class="table-light"><tr><th>Documento</th><th>Número nota mensual</th><th>Línea factura</th><th>Código concepto</th><th class="text-end">Subtotal</th><th class="text-end">Descuento línea</th><th class="text-end">Nota de crédito</th></tr></thead>
+                                        <div class="table-responsive mt-2"><table class="table table-sm table-bordered tabla-detalle mb-1">
+                                            <thead class="table-light"><tr><th>Documento</th><th>Número nota mensual</th><th>Línea factura</th><th>Código</th><th>Concepto pagado</th><th class="text-end">Subtotal</th><th class="text-end">Descuento línea</th><th class="text-end">Nota de crédito</th></tr></thead>
                                             <tbody><?php foreach ($desglosePorRecibo[$numeroRecibo] as $detalle): ?><tr>
-                                                <td><?= escaparCierre($detalle['Numero_Documento']) ?></td><td><?= escaparCierre($detalle['notnromensual']) ?></td><td><?= escaparCierre($detalle['lineafactura']) ?></td><td><?= escaparCierre($detalle['codconcep']) ?></td>
+                                                <td><?= escaparCierre($detalle['Numero_Documento']) ?></td><td><?= escaparCierre($detalle['notnromensual']) ?></td><td><?= escaparCierre($detalle['lineafactura']) ?></td><td><?= escaparCierre($detalle['codconcep']) ?></td><td><?= escaparCierre($detalle['Concepto']) ?></td>
                                                 <td class="text-end"><?= escaparCierre(formatoMonedaCierre($detalle['subtotal'])) ?></td><td class="text-end"><?= escaparCierre(formatoMonedaCierre($detalle['dsctosubtotal'])) ?></td><td class="text-end"><?= escaparCierre(formatoMonedaCierre($detalle['ncrsubtotal'])) ?></td>
                                             </tr><?php endforeach; ?></tbody>
                                         </table></div>
