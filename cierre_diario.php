@@ -239,7 +239,7 @@ if ($exportarExcel && !$error) {
     header('Cache-Control: no-store, no-cache, must-revalidate');
     header('Pragma: no-cache');
     echo "\xEF\xBB\xBF";
-    echo '<!doctype html><html><head><meta charset="UTF-8"><style>body{font-family:Arial,sans-serif}table{border-collapse:collapse;font-size:10pt}th,td{border:1px solid #666;padding:4px}th{background:#e9ecef}.detalle{margin:4px 0 10px 24px}.subtitulo{background:#f8f9fa}</style></head><body>';
+    echo '<!doctype html><html><head><meta charset="UTF-8"><style>body{font-family:Arial,sans-serif}table{border-collapse:collapse;font-size:10pt}th,td{border:1px solid #666;padding:4px}th{background:#e9ecef}</style></head><body>';
     echo '<h2>Cable Tuy C.A. - Cuadre diario de cobranza</h2><p>Fecha desde: ' . escaparCierre($fechaDesde) . ' &nbsp; Fecha hasta: ' . escaparCierre($fechaHasta) . '</p>';
     echo '<table><thead><tr><th>Num Cliente</th>';
     if ($mostrarZonas) { echo '<th>Zona</th>'; }
@@ -253,11 +253,11 @@ if ($exportarExcel && !$error) {
         if (isset($desglosePorRecibo[$numeroRecibo]) && count($desglosePorRecibo[$numeroRecibo])) {
             foreach ($desglosePorRecibo[$numeroRecibo] as $documento) {
                 $resumen = $documento['resumen'];
-                echo '<p class="subtitulo"><strong>Documento ' . escaparCierre($resumen['Numero_Documento']) . '</strong> — Aplicado en recibo: ' . escaparCierre(formatoMonedaCierre($resumen['Monto_Aplicado'])) . ' — Vence: ' . escaparCierre($resumen['FechaVencimiento']) . ' — Saldo actual: ' . escaparCierre(formatoMonedaCierre($resumen['SaldoActual'])) . '</p>';
+                echo '<p class="subtitulo"><strong>Documento ' . escaparCierre($resumen['Numero_Documento']) . '</strong> — Aplicado en recibo: ' . escaparCierre(formatoMonedaCierre($resumen['Monto_Aplicado'])) . '</p>';
                 echo '<table class="detalle"><thead><tr><th>Línea</th><th>Concepto pagado</th><th>Subtotal sin IVA</th><th>% IVA</th><th>IVA</th><th>Descuento</th><th>Nota de crédito</th><th>Total con IVA</th></tr></thead><tbody>';
                 foreach ($documento['conceptos'] as $detalle) {
                     $conceptoPagado = conceptoPagadoCierre($detalle['Concepto'], $detalle['codconcep'], $detalle['FechaFactura']);
-                    echo '<tr><td>' . escaparCierre($detalle['lineafactura']) . '</td><td>' . escaparCierre($conceptoPagado) . '</td><td>' . escaparCierre(formatoMonedaCierre($detalle['subtotal'])) . '</td><td>' . escaparCierre(formatoMonedaCierre($detalle['PorcentajeIVA'])) . '%</td><td>' . escaparCierre(formatoMonedaCierre($detalle['MontoIVA'])) . '</td><td>' . escaparCierre(formatoMonedaCierre($detalle['dsctosubtotal'])) . '</td><td>' . escaparCierre(formatoMonedaCierre($detalle['ncrsubtotal'])) . '</td><td>' . escaparCierre(formatoMonedaCierre($detalle['TotalConIVA'])) . '</td></tr>';
+                    echo '<tr><td>' . escaparCierre($detalle['lineafactura']) . '</td><td>' . escaparCierre($conceptoPagado) . '</td><td>' . escaparCierre(formatoMonedaCierre($detalle['subtotal'])) . '</td><td>' . escaparCierre(formatoMonedaCierre($detalle['PorcentajeIVA'])) . '</td><td>' . escaparCierre(formatoMonedaCierre($detalle['MontoIVA'])) . '</td><td>' . escaparCierre(formatoMonedaCierre($detalle['dsctosubtotal'])) . '</td><td>' . escaparCierre(formatoMonedaCierre($detalle['ncrsubtotal'])) . '</td><td>' . escaparCierre(formatoMonedaCierre($detalle['TotalConIVA'])) . '</td></tr>';
                 }
                 echo '</tbody></table>';
             }
@@ -286,6 +286,8 @@ if ($exportarExcel && !$error) {
     </style>
 </head>
 <body>
+<?php require_once __DIR__ . '/menu.php'; ?>
+
 <header class="page-header text-white py-4 mb-4 shadow-sm"><div class="container"><h1 class="h2 mb-1">Cable Tuy C.A.</h1><p class="mb-0 opacity-75">Cuadre diario de cobranza</p></div></header>
 <main class="container pb-5">
     <?php if ($error): ?><div class="alert alert-danger" role="alert"><?= escaparCierre($error) ?></div><?php endif; ?>
@@ -301,7 +303,7 @@ if ($exportarExcel && !$error) {
                     </select></div>
                     <div class="col-12 col-lg-2"><div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="mostrar_zonas" name="mostrar_zonas" value="1"<?= $mostrarZonas ? ' checked' : '' ?>><label class="form-check-label" for="mostrar_zonas">Mostrar zonas</label></div></div>
                 </div>
-                <div class="d-flex flex-wrap gap-2 mt-4"><button type="submit" class="btn btn-primary">Generar</button><button type="submit" name="exportar" value="excel" class="btn btn-success">Exportar a Excel</button><a href="cierre_diario.php" class="btn btn-outline-secondary">Limpiar</a><a href="index.php" class="btn btn-outline-primary">Volver al listado</a></div>
+                <div class="d-flex flex-wrap gap-2 mt-4"><button type="submit" class="btn btn-primary">Generar</button><button type="submit" name="exportar" value="excel" class="btn btn-success">Exportar a Excel</button><a href="index.php" class="btn btn-outline-secondary">Volver a clientes</a></div>
             </form>
         </div>
     </section>
@@ -312,21 +314,21 @@ if ($exportarExcel && !$error) {
             <div class="col-12 col-md-4"><div class="card shadow-sm h-100 border-primary"><div class="card-body"><div class="text-secondary small">Total monto registrado</div><div class="fs-3 fw-bold text-primary"><?= escaparCierre(formatoMonedaCierre($totalMontoRegistro)) ?></div></div></div></div>
         </div>
         <section class="card shadow-sm">
-            <div class="card-header bg-white py-3"><h2 class="h5 mb-1">Resultados y desglose de pagos</h2><small class="text-secondary">Desde <?= escaparCierre($fechaDesde) ?> hasta <?= escaparCierre($fechaHasta) ?>. La mensualidad incluye el mes de la nota mensual facturada.</small></div>
+            <div class="card-header bg-white py-3"><h2 class="h5 mb-1">Resultados y desglose de pagos</h2><small class="text-secondary">Desde <?= escaparCierre($fechaDesde) ?> hasta <?= escaparCierre($fechaHasta) ?></small></div>
             <div class="table-responsive"><table class="table table-striped table-hover align-middle mb-0">
-                <thead class="table-light"><tr><th>Num Cliente</th><?php if ($mostrarZonas): ?><th>Zona</th><?php endif; ?><th>Razón social</th><th>RIF/Cédula</th><th>Fecha ingreso</th><th>Cobrador</th><th>Nro. control</th><th class="text-end">Monto USD</th><th class="text-end">Descuento</th><th class="text-end">Monto registro</th></tr></thead>
+                <thead class="table-light"><tr><th>Num Cliente</th><?php if ($mostrarZonas): ?><th>Zona</th><?php endif; ?><th>Razón social</th><th>RIF/Cédula</th><th>Fecha ingreso</th><th>Cobrador</th><th>Nro. control</th><th>Monto USD</th><th>Descuento</th><th>Monto registro</th></tr></thead>
                 <tbody>
                     <?php foreach ($clientes as $cliente): ?>
-                        <tr><td><?= escaparCierre($cliente['Num_Cliente']) ?></td><?php if ($mostrarZonas): ?><td><?= escaparCierre($cliente['deszona']) ?></td><?php endif; ?><td><?= escaparCierre($cliente['razonsocial']) ?></td><td><?= escaparCierre($cliente['rifced']) ?></td><td class="text-nowrap"><?= escaparCierre($cliente['Fecha_Ingreso']) ?></td><td><?= escaparCierre($cliente['cobrador']) ?></td><td><?= escaparCierre($cliente['nrocontrol']) ?></td><td class="text-end text-nowrap"><?= escaparCierre(formatoMonedaCierre($cliente['MontoUSD'])) ?></td><td class="text-end text-nowrap"><?= escaparCierre(formatoMonedaCierre($cliente['Descuento'])) ?></td><td class="text-end text-nowrap"><?= escaparCierre(formatoMonedaCierre($cliente['Monto_Registro'])) ?></td></tr>
+                        <tr><td><?= escaparCierre($cliente['Num_Cliente']) ?></td><?php if ($mostrarZonas): ?><td><?= escaparCierre($cliente['deszona']) ?></td><?php endif; ?><td><?= escaparCierre($cliente['razonsocial']) ?></td><td><?= escaparCierre($cliente['rifced']) ?></td><td><?= escaparCierre($cliente['Fecha_Ingreso']) ?></td><td><?= escaparCierre($cliente['cobrador']) ?></td><td><?= escaparCierre($cliente['nrocontrol']) ?></td><td><?= escaparCierre(formatoMonedaCierre($cliente['MontoUSD'])) ?></td><td><?= escaparCierre(formatoMonedaCierre($cliente['Descuento'])) ?></td><td><?= escaparCierre(formatoMonedaCierre($cliente['Monto_Registro'])) ?></td></tr>
                         <?php $numeroRecibo = (string)$cliente['Numero_Recibo']; ?>
                         <tr class="fila-detalle"><td colspan="<?= $mostrarZonas ? '10' : '9' ?>"><strong>Desglose de lo pagado — Recibo <?= escaparCierre($numeroRecibo) ?></strong>
                             <?php if (isset($desglosePorRecibo[$numeroRecibo]) && count($desglosePorRecibo[$numeroRecibo])): ?>
                                 <?php foreach ($desglosePorRecibo[$numeroRecibo] as $documento): ?>
                                     <?php $resumen = $documento['resumen']; ?>
                                     <div class="mt-2 p-2 bg-white border rounded">
-                                        <div><strong>Documento <?= escaparCierre($resumen['Numero_Documento']) ?></strong> | Aplicado en recibo: <strong><?= escaparCierre(formatoMonedaCierre($resumen['Monto_Aplicado'])) ?></strong> | Vence: <?= escaparCierre($resumen['FechaVencimiento']) ?> | Saldo actual: <?= escaparCierre(formatoMonedaCierre($resumen['SaldoActual'])) ?></div>
-                                        <div class="table-responsive mt-2"><table class="table table-sm table-bordered tabla-detalle mb-0"><thead class="table-light"><tr><th>Línea</th><th>Concepto pagado</th><th class="text-end">Subtotal sin IVA</th><th class="text-end">% IVA</th><th class="text-end">IVA</th><th class="text-end">Descuento</th><th class="text-end">Nota de crédito</th><th class="text-end">Total con IVA</th></tr></thead><tbody>
-                                            <?php foreach ($documento['conceptos'] as $detalle): ?><?php $conceptoPagado = conceptoPagadoCierre($detalle['Concepto'], $detalle['codconcep'], $detalle['FechaFactura']); ?><tr><td><?= escaparCierre($detalle['lineafactura']) ?></td><td><?= escaparCierre($conceptoPagado) ?></td><td class="text-end"><?= escaparCierre(formatoMonedaCierre($detalle['subtotal'])) ?></td><td class="text-end"><?= escaparCierre(formatoMonedaCierre($detalle['PorcentajeIVA'])) ?>%</td><td class="text-end"><?= escaparCierre(formatoMonedaCierre($detalle['MontoIVA'])) ?></td><td class="text-end"><?= escaparCierre(formatoMonedaCierre($detalle['dsctosubtotal'])) ?></td><td class="text-end"><?= escaparCierre(formatoMonedaCierre($detalle['ncrsubtotal'])) ?></td><td class="text-end fw-semibold"><?= escaparCierre(formatoMonedaCierre($detalle['TotalConIVA'])) ?></td></tr><?php endforeach; ?>
+                                        <div><strong>Documento <?= escaparCierre($resumen['Numero_Documento']) ?></strong> | Aplicado en recibo: <strong><?= escaparCierre(formatoMonedaCierre($resumen['Monto_Aplicado'])) ?></strong></div>
+                                        <div class="table-responsive mt-2"><table class="table table-sm table-bordered tabla-detalle mb-0"><thead class="table-light"><tr><th>Línea</th><th>Concepto pagado</th><th>Subtotal sin IVA</th><th>% IVA</th><th>IVA</th><th>Descuento</th><th>Nota de crédito</th><th>Total con IVA</th></tr></thead><tbody>
+                                            <?php foreach ($documento['conceptos'] as $detalle): ?><?php $conceptoPagado = conceptoPagadoCierre($detalle['Concepto'], $detalle['codconcep'], $detalle['FechaFactura']); ?><tr><td><?= escaparCierre($detalle['lineafactura']) ?></td><td><?= escaparCierre($conceptoPagado) ?></td><td><?= escaparCierre(formatoMonedaCierre($detalle['subtotal'])) ?></td><td><?= escaparCierre(formatoMonedaCierre($detalle['PorcentajeIVA'])) ?></td><td><?= escaparCierre(formatoMonedaCierre($detalle['MontoIVA'])) ?></td><td><?= escaparCierre(formatoMonedaCierre($detalle['dsctosubtotal'])) ?></td><td><?= escaparCierre(formatoMonedaCierre($detalle['ncrsubtotal'])) ?></td><td><?= escaparCierre(formatoMonedaCierre($detalle['TotalConIVA'])) ?></td></tr><?php endforeach; ?>
                                         </tbody></table></div>
                                     </div>
                                 <?php endforeach; ?>
@@ -335,12 +337,13 @@ if ($exportarExcel && !$error) {
                     <?php endforeach; ?>
                     <?php if (!count($clientes)): ?><tr><td colspan="<?= $mostrarZonas ? '10' : '9' ?>" class="text-center text-secondary py-4">No se encontraron recibos vigentes para estos filtros.</td></tr><?php endif; ?>
                 </tbody>
-                <tfoot class="table-light"><tr><th colspan="<?= $mostrarZonas ? '7' : '6' ?>">Totales recibos</th><th class="text-end"><?= escaparCierre(formatoMonedaCierre($totalMontoUsd)) ?></th><th class="text-end"><?= escaparCierre(formatoMonedaCierre($totalDescuento)) ?></th><th class="text-end"><?= escaparCierre(formatoMonedaCierre($totalMontoRegistro)) ?></th></tr></tfoot>
+                <tfoot class="table-light"><tr><th colspan="<?= $mostrarZonas ? '7' : '6' ?>">Totales recibos</th><th class="text-end"><?= escaparCierre(formatoMonedaCierre($totalMontoUsd)) ?></th><th><?= escaparCierre(formatoMonedaCierre($totalDescuento)) ?></th><th><?= escaparCierre(formatoMonedaCierre($totalMontoRegistro)) ?></th></tr></tfoot>
             </table></div>
         </section>
     <?php elseif (!$busquedaRealizada && !$error): ?>
         <div class="alert alert-info">Selecciona el rango de fechas y pulsa <strong>Generar</strong> para consultar el cierre diario.</div>
     <?php endif; ?>
 </main>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 </body>
 </html>
