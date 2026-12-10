@@ -161,7 +161,7 @@ try {
             $condicion = condicionBusqueda($alias, $clave);
             $sql = 'SELECT TOP (100) ' . $alias . '.' . $clave . ' AS [id], '
                 . 'CAST(' . $alias . '.[nrocontrolimp] AS NVARCHAR(255)) AS [control], '
-                'c.[Numero_Contrato] AS [contrato], '
+                . 'c.[Numero_Contrato] AS [contrato], '
                 . expresionNombreCliente() . ' AS [cliente] '
                 . 'FROM ' . $tablaSql . ' AS ' . $alias
                 . ' INNER JOIN [dbo].[clientes] AS c ON c.[Num_Cliente] = ' . $alias . '.[Num_Cliente]'
