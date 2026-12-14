@@ -6,7 +6,9 @@ $cierreActivo = ($paginaActual === 'cierre_diario.php');
 ?>
 <nav class="navbar navbar-expand-lg navbar-dark bg-dark mb-4" aria-label="Menú principal">
     <div class="container">
-        <a class="navbar-brand" href="index.php">Cable Tuy C.A.</a>
+        <a class="navbar-brand" href="index.php" aria-label="Cable Tuy C.A. - Inicio">
+            <img src="logo.png" alt="Cable Tuy C.A." height="40">
+        </a>
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#menuPrincipal" aria-controls="menuPrincipal" aria-expanded="false" aria-label="Mostrar menú">
             <span class="navbar-toggler-icon"></span>
         </button>
