@@ -38,6 +38,8 @@ function formatoMoneda($valor)
 
 $nombreEmpresa = 'Cable Tuy C.A';
 $fechaGeneracion = date('d/m/Y H:i:s');
+$anioActual = (int)date('Y');
+$mesActual = (int)date('n');
 
 if (!isset($_SESSION['csrf'])) {
     try {
@@ -52,7 +54,8 @@ $valorBusqueda = isset($_GET['q']) ? trim((string)$_GET['q']) : '';
 $estadoFiltro = isset($_GET['estado']) ? trim((string)$_GET['estado']) : '';
 $vista = isset($_GET['vista']) ? (string)$_GET['vista'] : 'clientes';
 $exportarContratosSinNombre = isset($_GET['exportar']) && $_GET['exportar'] === 'sin_nombre';
-$busquedaRealizada = isset($_GET['buscar']) || isset($_GET['exportar']);
+$reporteRifa = isset($_GET['reporte_rifa']) && $_GET['reporte_rifa'] === '1';
+$busquedaRealizada = isset($_GET['buscar']) || isset($_GET['exportar']) || $reporteRifa;
 
 if ($exportarContratosSinNombre) {
     $vista = 'sin_nombre';
@@ -101,7 +104,9 @@ $clientes = array();
 $sectores = array();
 $totalDeuda = 0;
 
-if ($valorBusqueda !== '' && mb_strlen($valorBusqueda, 'UTF-8') > 100) {
+if ($reporteRifa && ($operadorMorosidad !== '=' || $mesesMorosidad !== 0)) {
+    $error = 'El reporte de la rifa solo está disponible con el filtro = 0 meses.';
+} elseif ($valorBusqueda !== '' && mb_strlen($valorBusqueda, 'UTF-8') > 100) {
     $error = 'La búsqueda no puede superar 100 caracteres.';
 } elseif (!function_exists('sqlsrv_query')) {
     error_log('La extensión SQLSRV no está disponible.');
@@ -143,6 +148,13 @@ if ($valorBusqueda !== '' && mb_strlen($valorBusqueda, 'UTF-8') > 100) {
                 WHERE n.Num_Cliente = c.Num_Cliente
                   AND ISNULL(n.notsaldo, 0) > 0.01
                   AND (n.notanulada IS NULL OR n.notanulada = 0)
+                  AND (
+                      n.notfching IS NULL
+                      OR NOT (
+                          YEAR(n.notfching) = ?
+                          AND MONTH(n.notfching) = ?
+                      )
+                  )
             ) AS d
             OUTER APPLY (
                 SELECT COUNT(*) AS MesesMorosos
@@ -150,6 +162,13 @@ if ($valorBusqueda !== '' && mb_strlen($valorBusqueda, 'UTF-8') > 100) {
                 WHERE n.Num_Cliente = c.Num_Cliente
                   AND ISNULL(n.notsaldo, 0) > 0.01
                   AND (n.notanulada IS NULL OR n.notanulada = 0)
+                  AND (
+                      n.notfching IS NULL
+                      OR NOT (
+                          YEAR(n.notfching) = ?
+                          AND MONTH(n.notfching) = ?
+                      )
+                  )
             ) AS m
             OUTER APPLY (
                 SELECT STUFF(
@@ -179,6 +198,10 @@ if ($valorBusqueda !== '' && mb_strlen($valorBusqueda, 'UTF-8') > 100) {
                               AND ISNULL(n.notsaldo, 0) > 0.01
                               AND (n.notanulada IS NULL OR n.notanulada = 0)
                               AND n.notfching IS NOT NULL
+                              AND NOT (
+                                  YEAR(n.notfching) = ?
+                                  AND MONTH(n.notfching) = ?
+                              )
                             GROUP BY YEAR(n.notfching), MONTH(n.notfching)
                         ) AS p
                         ORDER BY p.Anio, p.Mes
@@ -193,6 +216,21 @@ if ($valorBusqueda !== '' && mb_strlen($valorBusqueda, 'UTF-8') > 100) {
         ";
 
         $parametros = array();
+
+        for ($i = 0; $i < 3; $i++) {
+            $parametros[] = array(
+                $anioActual,
+                SQLSRV_PARAM_IN,
+                SQLSRV_PHPTYPE_INT,
+                SQLSRV_SQLTYPE_INT
+            );
+            $parametros[] = array(
+                $mesActual,
+                SQLSRV_PARAM_IN,
+                SQLSRV_PHPTYPE_INT,
+                SQLSRV_SQLTYPE_INT
+            );
+        }
 
         if ($vistaSinNombre) {
             $sql .= " AND c.Estado_Cliente = 'Inactivo'
@@ -225,6 +263,35 @@ if ($valorBusqueda !== '' && mb_strlen($valorBusqueda, 'UTF-8') > 100) {
             SQLSRV_PHPTYPE_INT,
             SQLSRV_SQLTYPE_INT
         );
+
+        if ($reporteRifa) {
+            $sql .= "
+                AND EXISTS (
+                    SELECT 1
+                    FROM dbo.notasmensuales AS facturaMesActual
+                    WHERE facturaMesActual.Num_Cliente = c.Num_Cliente
+                      AND YEAR(facturaMesActual.notfching) = ?
+                      AND MONTH(facturaMesActual.notfching) = ?
+                      AND ISNULL(facturaMesActual.notsaldo, 0) <= 0.01
+                      AND (
+                          facturaMesActual.notanulada IS NULL
+                          OR facturaMesActual.notanulada = 0
+                      )
+                )
+            ";
+            $parametros[] = array(
+                $anioActual,
+                SQLSRV_PARAM_IN,
+                SQLSRV_PHPTYPE_INT,
+                SQLSRV_SQLTYPE_INT
+            );
+            $parametros[] = array(
+                $mesActual,
+                SQLSRV_PARAM_IN,
+                SQLSRV_PHPTYPE_INT,
+                SQLSRV_SQLTYPE_INT
+            );
+        }
 
         if ($valorBusqueda !== '') {
             if (ctype_digit($valorBusqueda)) {
@@ -577,6 +644,16 @@ if (
 
                     <div class="d-flex flex-wrap gap-2">
                         <button type="submit" class="btn btn-primary">Filtrar</button>
+                        <?php if ($operadorMorosidad === '=' && $mesesMorosidad === 0): ?>
+                            <button
+                                type="submit"
+                                name="reporte_rifa"
+                                value="1"
+                                class="btn btn-info"
+                            >
+                                Ver participantes de la rifa con pago del mes actual
+                            </button>
+                        <?php endif; ?>
                         <button type="submit" name="exportar" value="excel" class="btn btn-success">
                             Exportar vista a Excel
                         </button>
@@ -763,9 +840,18 @@ if (
             <section class="card shadow-sm">
                 <div class="card-header bg-white py-3">
                     <h2 class="h5 mb-0">
-                        <?= $vistaSinNombre ? 'Contratos para asignar' : 'Resultados' ?>
+                        <?php if ($reporteRifa): ?>
+                            Participantes de la rifa con pago del mes actual
+                        <?php else: ?>
+                            <?= $vistaSinNombre ? 'Contratos para asignar' : 'Resultados' ?>
+                        <?php endif; ?>
                     </h2>
-                    <?php if (!$vistaSinNombre): ?>
+                    <?php if ($reporteRifa): ?>
+                        <small class="text-secondary">
+                            Clientes con 0 meses vencidos y la factura del mes actual
+                            saldada.
+                        </small>
+                    <?php elseif (!$vistaSinNombre): ?>
                         <small class="text-secondary">
                             Los contratos inactivos sin nombre se muestran aparte.
                         </small>
