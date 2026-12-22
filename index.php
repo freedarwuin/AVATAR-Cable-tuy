@@ -36,10 +36,266 @@ function formatoMoneda($valor)
     return '$ ' . number_format((float)$valor, 2, '.', ',');
 }
 
+function escaparXmlExcel($valor)
+{
+    return htmlspecialchars((string)$valor, ENT_QUOTES | ENT_XML1, 'UTF-8');
+}
+
+function celdaTextoExcel($referencia, $valor)
+{
+    return '<c r="' . $referencia . '" t="inlineStr"><is><t xml:space="preserve">' .
+        escaparXmlExcel($valor) . '</t></is></c>';
+}
+
+function celdaNumeroExcel($referencia, $valor)
+{
+    return '<c r="' . $referencia . '"><v>' . (int)$valor . '</v></c>';
+}
+
+function crearArchivoZipExcel($archivos)
+{
+    if (!function_exists('gzdeflate')) {
+        throw new RuntimeException('La extensión zlib es necesaria para generar el archivo Excel.');
+    }
+
+    $zip = '';
+    $directorioCentral = '';
+    $fechaDos = (int)date('d') | ((int)date('m') << 5) | (((int)date('Y') - 1980) << 9);
+    $horaDos = ((int)date('H') << 11) | ((int)date('i') << 5) | (int)(date('s') / 2);
+
+    foreach ($archivos as $nombre => $contenido) {
+        $nombre = str_replace('\\', '/', $nombre);
+        $datosComprimidos = gzdeflate($contenido);
+        if ($datosComprimidos === false) {
+            throw new RuntimeException('No se pudo comprimir el archivo Excel.');
+        }
+
+        $crc = crc32($contenido);
+        $longitudNombre = strlen($nombre);
+        $longitudComprimida = strlen($datosComprimidos);
+        $longitudOriginal = strlen($contenido);
+        $desplazamiento = strlen($zip);
+
+        $zip .= pack(
+            'VvvvvvVVVvv',
+            0x04034b50,
+            20,
+            0,
+            8,
+            $horaDos,
+            $fechaDos,
+            $crc,
+            $longitudComprimida,
+            $longitudOriginal,
+            $longitudNombre,
+            0
+        );
+        $zip .= $nombre . $datosComprimidos;
+
+        $directorioCentral .= pack(
+            'VvvvvvvVVVvvvvvVV',
+            0x02014b50,
+            20,
+            20,
+            0,
+            8,
+            $horaDos,
+            $fechaDos,
+            $crc,
+            $longitudComprimida,
+            $longitudOriginal,
+            $longitudNombre,
+            0,
+            0,
+            0,
+            0,
+            0,
+            $desplazamiento
+        );
+        $directorioCentral .= $nombre;
+    }
+
+    $cantidadArchivos = count($archivos);
+    $zip .= $directorioCentral;
+    $zip .= pack(
+        'VvvvvVVv',
+        0x06054b50,
+        0,
+        0,
+        $cantidadArchivos,
+        $cantidadArchivos,
+        strlen($directorioCentral),
+        strlen($zip) - strlen($directorioCentral),
+        0
+    );
+
+    return $zip;
+}
+
+function crearExcelPagosConstantes($meses, $clientesPorMes, $mejoresClientes)
+{
+    $filasDetalle = array();
+    $conteosMensuales = array();
+
+    foreach ($meses as $claveMes => $nombreMes) {
+        $conteosMensuales[$claveMes] = isset($clientesPorMes[$claveMes])
+            ? count($clientesPorMes[$claveMes])
+            : 0;
+
+        if (!empty($clientesPorMes[$claveMes])) {
+            foreach ($clientesPorMes[$claveMes] as $cliente) {
+                $filasDetalle[] = array(
+                    $nombreMes,
+                    $cliente['contrato'],
+                    $cliente['nombre']
+                );
+            }
+        }
+    }
+
+    $ultimaFilaDetalle = count($filasDetalle) + 1;
+    if ($ultimaFilaDetalle < 2) {
+        $ultimaFilaDetalle = 2;
+    }
+
+    $filasResumen = '<row r="1">' .
+        celdaTextoExcel('A1', 'Mes') .
+        celdaTextoExcel('B1', 'Clientes con pago') .
+        '</row>';
+    $indice = 2;
+    foreach ($meses as $claveMes => $nombreMes) {
+        $conteo = isset($conteosMensuales[$claveMes])
+            ? $conteosMensuales[$claveMes]
+            : 0;
+        $filasResumen .= '<row r="' . $indice . '">' .
+            celdaTextoExcel('A' . $indice, $nombreMes) .
+            '<c r="B' . $indice . '"><f>COUNTIF(\'Pagos por mes\'!$A$2:$A$' .
+            $ultimaFilaDetalle . ',A' . $indice . ')</f><v>' . $conteo . '</v></c>' .
+            '</row>';
+        $indice++;
+    }
+
+    $filasPagos = '<row r="1">' .
+        celdaTextoExcel('A1', 'Mes') .
+        celdaTextoExcel('B1', 'Contrato') .
+        celdaTextoExcel('C1', 'Cliente') .
+        '</row>';
+    $indice = 2;
+    foreach ($filasDetalle as $filaDetalle) {
+        $filasPagos .= '<row r="' . $indice . '">' .
+            celdaTextoExcel('A' . $indice, $filaDetalle[0]) .
+            celdaTextoExcel('B' . $indice, $filaDetalle[1]) .
+            celdaTextoExcel('C' . $indice, $filaDetalle[2]) .
+            '</row>';
+        $indice++;
+    }
+
+    $filasRanking = '<row r="1">' .
+        celdaTextoExcel('A1', 'Puesto') .
+        celdaTextoExcel('B1', 'Contrato') .
+        celdaTextoExcel('C1', 'Cliente') .
+        celdaTextoExcel('D1', 'Meses puntuales') .
+        '</row>';
+    $indice = 2;
+    foreach ($mejoresClientes as $puesto => $mejorCliente) {
+        $filasRanking .= '<row r="' . $indice . '">' .
+            celdaNumeroExcel('A' . $indice, $puesto + 1) .
+            celdaTextoExcel('B' . $indice, $mejorCliente['Num_Cliente']) .
+            celdaTextoExcel('C' . $indice, $mejorCliente['razonsocial']) .
+            celdaNumeroExcel('D' . $indice, $mejorCliente['MesesPuntuales']) .
+            '</row>';
+        $indice++;
+    }
+
+    $xml = array();
+    $xml['[Content_Types].xml'] =
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' .
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' .
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' .
+        '<Default Extension="xml" ContentType="application/xml"/>' .
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' .
+        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' .
+        '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' .
+        '<Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' .
+        '<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>' .
+        '<Override PartName="/xl/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>' .
+        '</Types>';
+    $xml['_rels/.rels'] =
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' .
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' .
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' .
+        '</Relationships>';
+    $xml['xl/workbook.xml'] =
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' .
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' .
+        '<sheets><sheet name="Resumen" sheetId="1" r:id="rId1"/>' .
+        '<sheet name="Pagos por mes" sheetId="2" r:id="rId2"/>' .
+        '<sheet name="Top 10" sheetId="3" r:id="rId3"/></sheets>' .
+        '<calcPr calcId="0" fullCalcOnLoad="1" forceFullCalc="1"/>' .
+        '</workbook>';
+    $xml['xl/_rels/workbook.xml.rels'] =
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' .
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' .
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' .
+        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>' .
+        '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/>' .
+        '</Relationships>';
+    $xml['xl/worksheets/sheet1.xml'] =
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' .
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' .
+        '<sheetData>' . $filasResumen . '</sheetData><drawing r:id="rId1"/></worksheet>';
+    $xml['xl/worksheets/_rels/sheet1.xml.rels'] =
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' .
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' .
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>' .
+        '</Relationships>';
+    $xml['xl/worksheets/sheet2.xml'] =
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' .
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' .
+        '<sheetData>' . $filasPagos . '</sheetData></worksheet>';
+    $xml['xl/worksheets/sheet3.xml'] =
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' .
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' .
+        '<sheetData>' . $filasRanking . '</sheetData></worksheet>';
+    $xml['xl/drawings/drawing1.xml'] =
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' .
+        '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' .
+        '<xdr:twoCellAnchor><xdr:from><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>' .
+        '<xdr:to><xdr:col>12</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>20</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>' .
+        '<xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="Gráfico de pagos constantes"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>' .
+        '<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">' .
+        '<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1"/>' .
+        '</a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>';
+    $xml['xl/drawings/_rels/drawing1.xml.rels'] =
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' .
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' .
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/>' .
+        '</Relationships>';
+    $xml['xl/charts/chart1.xml'] =
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' .
+        '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">' .
+        '<c:lang val="es-VE"/><c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr/></a:pPr><a:r><a:rPr lang="es-VE" b="1" sz="1400"/><a:t>Clientes constantes por mes</a:t></a:r><a:endParaRPr lang="es-VE"/></a:p></c:rich></c:tx></c:title>' .
+        '<c:plotArea><c:layout/><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/>' .
+        '<c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:strRef><c:f>\'Resumen\'!$B$1</c:f></c:strRef></c:tx>' .
+        '<c:cat><c:strRef><c:f>\'Resumen\'!$A$2:$A$13</c:f></c:strRef></c:cat>' .
+        '<c:val><c:numRef><c:f>\'Resumen\'!$B$2:$B$13</c:f></c:numRef></c:val></c:ser>' .
+        '<c:gapWidth val="80"/><c:axId val="12345601"/><c:axId val="12345602"/></c:barChart>' .
+        '<c:catAx><c:axId val="12345601"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="nextTo"/><c:crossAx val="12345602"/><c:crosses val="autoZero"/></c:catAx>' .
+        '<c:valAx><c:axId val="12345602"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:numFmt formatCode="0" sourceLinked="0"/><c:tickLblPos val="nextTo"/><c:crossAx val="12345601"/><c:crosses val="autoZero"/><c:crossesAt val="0"/></c:valAx>' .
+        '</c:plotArea><c:legend><c:legendPos val="b"/><c:layout/></c:legend><c:plotVisOnly val="1"/></c:chart><c:printSettings><c:headerFooter/><c:pageMargins b="0.75" l="0.7" r="0.7" t="0.75" header="0.3" footer="0.3"/></c:printSettings></c:chartSpace>';
+
+    return crearArchivoZipExcel($xml);
+}
+
 $nombreEmpresa = 'Cable Tuy C.A';
 $fechaGeneracion = date('d/m/Y H:i:s');
 $anioActual = (int)date('Y');
 $mesActual = (int)date('n');
+$exportarConstantesExcel =
+    isset($_GET['exportar_constantes']) && $_GET['exportar_constantes'] === 'excel';
+$reporteConstantes =
+    (isset($_GET['reporte_constantes']) && $_GET['reporte_constantes'] === '1')
+    || $exportarConstantesExcel;
 
 if (!isset($_SESSION['csrf'])) {
     try {
@@ -55,7 +311,7 @@ $estadoFiltro = isset($_GET['estado']) ? trim((string)$_GET['estado']) : '';
 $vista = isset($_GET['vista']) ? (string)$_GET['vista'] : 'clientes';
 $exportarContratosSinNombre = isset($_GET['exportar']) && $_GET['exportar'] === 'sin_nombre';
 $reporteRifa = isset($_GET['reporte_rifa']) && $_GET['reporte_rifa'] === '1';
-$busquedaRealizada = isset($_GET['buscar']) || isset($_GET['exportar']) || $reporteRifa;
+$busquedaRealizada = isset($_GET['buscar']) || isset($_GET['exportar']) || $reporteRifa || $reporteConstantes;
 
 if ($exportarContratosSinNombre) {
     $vista = 'sin_nombre';
@@ -101,6 +357,36 @@ if ($vistaSinNombre) {
 
 $error = null;
 $clientes = array();
+$clientesConstantes = array();
+$clientesConstantesPorMes = array();
+$mejoresClientesAnuales = array();
+$mesesReporteConstantes = array();
+$inicioReporteConstantes = new DateTime('first day of this month');
+$inicioReporteConstantes->modify('-11 months');
+$finReporteConstantes = new DateTime('first day of next month');
+$nombresMeses = array(
+    1 => 'Enero',
+    2 => 'Febrero',
+    3 => 'Marzo',
+    4 => 'Abril',
+    5 => 'Mayo',
+    6 => 'Junio',
+    7 => 'Julio',
+    8 => 'Agosto',
+    9 => 'Septiembre',
+    10 => 'Octubre',
+    11 => 'Noviembre',
+    12 => 'Diciembre'
+);
+for ($i = 0; $i < 12; $i++) {
+    $fechaMesReporte = clone $inicioReporteConstantes;
+    $fechaMesReporte->modify('+' . $i . ' months');
+    $claveMesReporte = $fechaMesReporte->format('Y-m');
+    $mesesReporteConstantes[$claveMesReporte] =
+        $nombresMeses[(int)$fechaMesReporte->format('n')] . ' ' .
+        $fechaMesReporte->format('Y');
+    $clientesConstantesPorMes[$claveMesReporte] = array();
+}
 $sectores = array();
 $totalDeuda = 0;
 
@@ -129,7 +415,7 @@ if ($reporteRifa && ($operadorMorosidad !== '=' || $mesesMorosidad !== 0)) {
         sqlsrv_free_stmt($consultaSectores);
     }
 
-    if ($busquedaRealizada) {
+    if ($busquedaRealizada && !$reporteConstantes) {
         $sql = "
             SELECT
                 c.Num_Cliente,
@@ -380,6 +666,204 @@ if ($reporteRifa && ($operadorMorosidad !== '=' || $mesesMorosidad !== 0)) {
             sqlsrv_free_stmt($consulta);
             $totalDeuda = round($totalDeuda, 2);
         }
+    }
+
+    if ($reporteConstantes) {
+        $sqlConstantes = "
+            WITH pagosPorMes AS (
+                SELECT
+                    n.Num_Cliente,
+                    DATEADD(
+                        MONTH,
+                        DATEDIFF(MONTH, 0, MAX(n.notfching)),
+                        0
+                    ) AS Mes
+                FROM dbo.notasmensuales AS n
+                WHERE n.notfching >= ?
+                  AND n.notfching < ?
+                  AND n.notsaldo IS NOT NULL
+                  AND n.notsaldo <= 0.01
+                  AND (n.notanulada IS NULL OR n.notanulada = 0)
+                GROUP BY
+                    n.Num_Cliente,
+                    YEAR(n.notfching),
+                    MONTH(n.notfching)
+            ),
+            clientesConstantes AS (
+                SELECT Num_Cliente
+                FROM pagosPorMes
+                GROUP BY Num_Cliente
+                HAVING COUNT(*) = 12
+            )
+            SELECT
+                c.Num_Cliente,
+                LTRIM(RTRIM(c.razonsocial)) AS razonsocial,
+                CONVERT(CHAR(7), p.Mes, 120) AS MesClave
+            FROM clientesConstantes AS cc
+            INNER JOIN pagosPorMes AS p
+                ON p.Num_Cliente = cc.Num_Cliente
+            INNER JOIN dbo.clientes AS c
+                ON c.Num_Cliente = cc.Num_Cliente
+            ORDER BY p.Mes, c.Num_Cliente
+        ";
+
+        $parametrosConstantes = array(
+            array(
+                $inicioReporteConstantes->format('Y-m-d'),
+                SQLSRV_PARAM_IN,
+                SQLSRV_PHPTYPE_STRING('UTF-8'),
+                SQLSRV_SQLTYPE_DATE
+            ),
+            array(
+                $finReporteConstantes->format('Y-m-d'),
+                SQLSRV_PARAM_IN,
+                SQLSRV_PHPTYPE_STRING('UTF-8'),
+                SQLSRV_SQLTYPE_DATE
+            )
+        );
+
+        $consultaConstantes = sqlsrv_query($conn, $sqlConstantes, $parametrosConstantes);
+
+        if ($consultaConstantes === false) {
+            $errores = sqlsrv_errors();
+            error_log(
+                'Error SQL al consultar clientes con pagos constantes: ' .
+                print_r($errores, true)
+            );
+            $error = 'Ocurrió un error al consultar los pagos constantes.';
+        } else {
+            while ($filaConstante = sqlsrv_fetch_array($consultaConstantes, SQLSRV_FETCH_ASSOC)) {
+                $claveMes = trim($filaConstante['MesClave']);
+                $clienteConstante = array(
+                    'contrato' => trim((string)$filaConstante['Num_Cliente']),
+                    'nombre' => trim((string)$filaConstante['razonsocial'])
+                );
+                $clientesConstantesPorMes[$claveMes][] = $clienteConstante;
+                $clientesConstantes[$clienteConstante['contrato']] = $clienteConstante;
+            }
+            sqlsrv_free_stmt($consultaConstantes);
+        }
+
+        if (!$error) {
+            $sqlMejoresClientes = "
+                WITH facturasMensuales AS (
+                    SELECT
+                        dn.notnro,
+                        dn.notnromensual,
+                        SUM(
+                            ROUND(
+                                ISNULL(dn.subtotal, 0)
+                                + ISNULL(dn.subtotal, 0)
+                                    * ISNULL(dn.porcimpuesto, 0) / 100.0
+                                - ISNULL(dn.dsctosubtotal, 0)
+                                - ISNULL(dn.ncrsubtotal, 0),
+                                2
+                            )
+                        ) AS MontoFactura
+                    FROM dbo.detnotascobro AS dn
+                    GROUP BY dn.notnro, dn.notnromensual
+                ),
+                pagosPorFactura AS (
+                    SELECT
+                        nm.Num_Cliente,
+                        nm.notnromensual,
+                        YEAR(nm.notfching) AS Anio,
+                        MONTH(nm.notfching) AS Mes,
+                        fm.MontoFactura,
+                        SUM(ISNULL(nr.Monto_Aplicado, 0)) AS MontoPagado
+                    FROM dbo.recibos AS r
+                    INNER JOIN dbo.notasrecibos AS nr
+                        ON nr.Numero_Recibo = r.Numero_Recibo
+                    INNER JOIN facturasMensuales AS fm
+                        ON fm.notnro = nr.Numero_Documento
+                    INNER JOIN dbo.notasmensuales AS nm
+                        ON nm.notnromensual = fm.notnromensual
+                    WHERE r.estadorecibo = 'V'
+                      AND r.Fecha_Ingreso >= ?
+                      AND r.Fecha_Ingreso < ?
+                      AND nm.notfching >= ?
+                      AND nm.notfching < ?
+                      AND YEAR(r.Fecha_Ingreso) = YEAR(nm.notfching)
+                      AND MONTH(r.Fecha_Ingreso) = MONTH(nm.notfching)
+                      AND (nm.notanulada IS NULL OR nm.notanulada = 0)
+                    GROUP BY
+                        nm.Num_Cliente,
+                        nm.notnromensual,
+                        YEAR(nm.notfching),
+                        MONTH(nm.notfching),
+                        fm.MontoFactura
+                    HAVING SUM(ISNULL(nr.Monto_Aplicado, 0)) + 0.01 >= fm.MontoFactura
+                ),
+                pagosPuntualesPorMes AS (
+                    SELECT DISTINCT Num_Cliente, Anio, Mes
+                    FROM pagosPorFactura
+                )
+                SELECT TOP (10)
+                    c.Num_Cliente,
+                    LTRIM(RTRIM(c.razonsocial)) AS razonsocial,
+                    COUNT(*) AS MesesPuntuales
+                FROM pagosPuntualesPorMes AS p
+                INNER JOIN dbo.clientes AS c
+                    ON c.Num_Cliente = p.Num_Cliente
+                GROUP BY c.Num_Cliente, c.razonsocial
+                ORDER BY COUNT(*) DESC, c.Num_Cliente ASC
+            ";
+
+            $parametrosMejoresClientes = array(
+                $inicioReporteConstantes->format('Y-m-d'),
+                $finReporteConstantes->format('Y-m-d'),
+                $inicioReporteConstantes->format('Y-m-d'),
+                $finReporteConstantes->format('Y-m-d')
+            );
+            $consultaMejoresClientes = sqlsrv_query(
+                $conn,
+                $sqlMejoresClientes,
+                $parametrosMejoresClientes
+            );
+
+            if ($consultaMejoresClientes === false) {
+                $errores = sqlsrv_errors();
+                error_log(
+                    'Error SQL al consultar el ranking anual de clientes: ' .
+                    print_r($errores, true)
+                );
+                $error = 'Ocurrió un error al consultar el resumen anual de clientes.';
+            } else {
+                while ($filaMejorCliente = sqlsrv_fetch_array(
+                    $consultaMejoresClientes,
+                    SQLSRV_FETCH_ASSOC
+                )) {
+                    $mejoresClientesAnuales[] = $filaMejorCliente;
+                }
+                sqlsrv_free_stmt($consultaMejoresClientes);
+            }
+        }
+    }
+}
+
+if ($exportarConstantesExcel && !$error) {
+    try {
+        $contenidoExcel = crearExcelPagosConstantes(
+            $mesesReporteConstantes,
+            $clientesConstantesPorMes,
+            $mejoresClientesAnuales
+        );
+        $finPeriodoConstantes = clone $finReporteConstantes;
+        $finPeriodoConstantes->modify('-1 day');
+        $nombreArchivo = 'pagos_constantes_' .
+            $inicioReporteConstantes->format('Ymd') . '_' .
+            $finPeriodoConstantes->format('Ymd') . '.xlsx';
+
+        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        header('Content-Disposition: attachment; filename="' . $nombreArchivo . '"');
+        header('Cache-Control: no-store, no-cache, must-revalidate');
+        header('Pragma: no-cache');
+        header('Content-Length: ' . strlen($contenidoExcel));
+        echo $contenidoExcel;
+        exit;
+    } catch (Exception $e) {
+        error_log('Error al generar el Excel de pagos constantes: ' . $e->getMessage());
+        $error = 'No se pudo generar el archivo Excel. Verifica que zlib esté habilitado en PHP.';
     }
 }
 
@@ -663,8 +1147,114 @@ if (
                         <a href="index.php" class="btn btn-outline-secondary">Limpiar filtros</a>
                     </div>
                 </form>
+                <a
+                    href="index.php?reporte_constantes=1"
+                    class="btn btn-outline-primary mt-3"
+                >
+                    Reporte de pagos constantes (12 meses)
+                </a>
             </div>
         </section>
+
+        <?php if ($reporteConstantes && !$error): ?>
+            <?php
+            $finPeriodoConstantes = clone $finReporteConstantes;
+            $finPeriodoConstantes->modify('-1 day');
+            ?>
+            <section class="card shadow-sm" id="reporte-pagos-constantes">
+                <div class="card-header bg-white py-3">
+                    <h2 class="h5 mb-1">Clientes con pagos constantes</h2>
+                    <div class="small text-secondary">
+                        Periodo: <?= escapar($inicioReporteConstantes->format('m/Y')) ?>
+                        a <?= escapar($finPeriodoConstantes->format('m/Y')) ?>.
+                        Se considera constante al cliente con una factura saldada
+                        en cada uno de los 12 meses.
+                    </div>
+                </div>
+                <div class="card-body">
+                    <p class="fw-semibold">
+                        Clientes constantes encontrados: <?= count($clientesConstantes) ?>
+                    </p>
+                    <?php if (count($clientesConstantes) === 0): ?>
+                        <div class="alert alert-info mb-3">
+                            No se encontraron clientes con pagos en los 12 meses del periodo.
+                        </div>
+                    <?php endif; ?>
+                    <div class="d-flex flex-wrap gap-2 mb-3" data-html2canvas-ignore="true">
+                        <button
+                            type="button"
+                            id="copiar-grafico-constantes"
+                            class="btn btn-outline-success"
+                        >
+                            Copiar gráfico como imagen
+                        </button>
+                        <a
+                            href="index.php?reporte_constantes=1&amp;exportar_constantes=excel"
+                            class="btn btn-success"
+                        >
+                            Descargar Excel con gráfico editable
+                        </a>
+                    </div>
+                    <div style="height: 420px;">
+                        <canvas
+                            id="graficoPagosConstantes"
+                            aria-label="Cantidad mensual de clientes con pagos constantes"
+                            role="img"
+                        ></canvas>
+                    </div>
+                    <div
+                        id="estado-copia-constantes"
+                        class="small text-secondary mt-2"
+                        role="status"
+                        aria-live="polite"
+                        data-html2canvas-ignore="true"
+                    ></div>
+                    <p class="small text-secondary mb-0">
+                        Pasa el cursor sobre una barra para ver los números de contrato
+                        y los nombres de los clientes que pagaron ese mes.
+                    </p>
+
+                    <div class="mt-4">
+                        <h3 class="h6">Top 10 del periodo de 12 meses</h3>
+                        <p class="small text-secondary">
+                            Ordenados por cantidad de meses con la factura saldada y un
+                            recibo válido registrado dentro del mismo mes de emisión.
+                        </p>
+                        <div class="table-responsive">
+                            <table class="table table-sm table-striped align-middle">
+                                <thead>
+                                    <tr>
+                                        <th>Puesto</th>
+                                        <th>Contrato</th>
+                                        <th>Cliente</th>
+                                        <th class="text-end">Meses puntuales</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <?php foreach ($mejoresClientesAnuales as $indiceMejor => $mejorCliente): ?>
+                                        <tr>
+                                            <td><?= $indiceMejor + 1 ?></td>
+                                            <td><?= escapar($mejorCliente['Num_Cliente']) ?></td>
+                                            <td><?= escapar($mejorCliente['razonsocial']) ?></td>
+                                            <td class="text-end">
+                                                <?= (int)$mejorCliente['MesesPuntuales'] ?> de 12
+                                            </td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                    <?php if (count($mejoresClientesAnuales) === 0): ?>
+                                        <tr>
+                                            <td colspan="4" class="text-center text-secondary">
+                                                No hay clientes con pagos puntuales en este periodo.
+                                            </td>
+                                        </tr>
+                                    <?php endif; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        <?php endif; ?>
 
         <?php if (!$busquedaRealizada && !$error): ?>
             <div class="alert alert-info">
@@ -672,7 +1262,7 @@ if (
             </div>
         <?php endif; ?>
 
-        <?php if ($busquedaRealizada || $error): ?>
+        <?php if (($busquedaRealizada || $error) && !$reporteConstantes): ?>
             <div class="row g-3 mb-3">
                 <div class="col-12 col-md-6">
                     <div class="card shadow-sm h-100">
@@ -1004,6 +1594,7 @@ if (
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
     <script>
         (function () {
             var seleccionarTodos = document.getElementById('seleccionar-todos');
@@ -1123,6 +1714,168 @@ if (
             for (var j = 0; j < botonesCopiarMensaje.length; j++) {
                 botonesCopiarMensaje[j].addEventListener('click', function () {
                     copiarMensaje(this);
+                });
+            }
+
+            var canvasPagosConstantes = document.getElementById('graficoPagosConstantes');
+            var botonCopiarPagosConstantes =
+                document.getElementById('copiar-grafico-constantes');
+            var estadoCopiaPagosConstantes =
+                document.getElementById('estado-copia-constantes');
+            var graficoPagosConstantes = null;
+
+            if (canvasPagosConstantes && typeof Chart !== 'undefined') {
+                var etiquetasPagosConstantes = <?= json_encode(
+                    array_values($mesesReporteConstantes),
+                    JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP
+                ) ?>;
+                var clientesPorMesConstantes = <?= json_encode(
+                    array_values($clientesConstantesPorMes),
+                    JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP
+                ) ?>;
+                var cantidadesPagosConstantes = [];
+
+                for (var mesConstante = 0; mesConstante < clientesPorMesConstantes.length; mesConstante++) {
+                    cantidadesPagosConstantes.push(clientesPorMesConstantes[mesConstante].length);
+                }
+
+                graficoPagosConstantes = new Chart(canvasPagosConstantes, {
+                    type: 'bar',
+                    data: {
+                        labels: etiquetasPagosConstantes,
+                        datasets: [{
+                            label: 'Clientes constantes que pagaron',
+                            data: cantidadesPagosConstantes,
+                            backgroundColor: 'rgba(13, 110, 253, 0.7)',
+                            borderColor: '#0d6efd',
+                            borderWidth: 1,
+                            maxBarThickness: 48
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        scales: {
+                            x: {
+                                title: {
+                                    display: true,
+                                    text: 'Mes'
+                                }
+                            },
+                            y: {
+                                beginAtZero: true,
+                                ticks: {
+                                    precision: 0
+                                },
+                                title: {
+                                    display: true,
+                                    text: 'Clientes'
+                                }
+                            }
+                        },
+                        plugins: {
+                            tooltip: {
+                                callbacks: {
+                                    label: function (contexto) {
+                                        var clientesMes =
+                                            clientesPorMesConstantes[contexto.dataIndex] || [];
+                                        var lineas = [
+                                            clientesMes.length +
+                                            ' cliente(s) con pago constante'
+                                        ];
+
+                                        for (var i = 0; i < clientesMes.length; i++) {
+                                            var cliente = clientesMes[i];
+                                            lineas.push(
+                                                'Contrato ' + cliente.contrato +
+                                                ' — ' + (cliente.nombre || 'Sin nombre')
+                                            );
+                                        }
+
+                                        return lineas;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+
+            function descargarGraficoPagosConstantes(blob) {
+                var url = URL.createObjectURL(blob);
+                var enlace = document.createElement('a');
+                enlace.href = url;
+                enlace.download = 'grafico_pagos_constantes.png';
+                document.body.appendChild(enlace);
+                enlace.click();
+                document.body.removeChild(enlace);
+                window.setTimeout(function () {
+                    URL.revokeObjectURL(url);
+                }, 1000);
+                estadoCopiaPagosConstantes.textContent =
+                    'No se pudo copiar al portapapeles; se descargó el gráfico como PNG.';
+                botonCopiarPagosConstantes.disabled = false;
+            }
+
+            function copiarImagenPagosConstantes(blob) {
+                if (
+                    navigator.clipboard &&
+                    navigator.clipboard.write &&
+                    typeof ClipboardItem !== 'undefined'
+                ) {
+                    navigator.clipboard.write([
+                        new ClipboardItem({ 'image/png': blob })
+                    ]).then(function () {
+                        estadoCopiaPagosConstantes.textContent =
+                            'Reporte copiado como imagen, sin los botones.';
+                        botonCopiarPagosConstantes.disabled = false;
+                    }, function () {
+                        descargarGraficoPagosConstantes(blob);
+                    });
+                } else {
+                    descargarGraficoPagosConstantes(blob);
+                }
+            }
+
+            if (botonCopiarPagosConstantes) {
+                botonCopiarPagosConstantes.addEventListener('click', function () {
+                    var reportePagosConstantes =
+                        document.getElementById('reporte-pagos-constantes');
+
+                    if (
+                        !graficoPagosConstantes ||
+                        !reportePagosConstantes ||
+                        typeof html2canvas === 'undefined'
+                    ) {
+                        estadoCopiaPagosConstantes.textContent =
+                            'No se pudo preparar la imagen del reporte.';
+                        return;
+                    }
+
+                    botonCopiarPagosConstantes.disabled = true;
+                    estadoCopiaPagosConstantes.textContent =
+                        'Preparando imagen del reporte...';
+
+                    html2canvas(reportePagosConstantes, {
+                        backgroundColor: '#ffffff',
+                        scale: 2,
+                        useCORS: true
+                    }).then(function (canvasReporte) {
+                        canvasReporte.toBlob(function (blob) {
+                            if (!blob) {
+                                estadoCopiaPagosConstantes.textContent =
+                                    'No se pudo generar la imagen del reporte.';
+                                botonCopiarPagosConstantes.disabled = false;
+                                return;
+                            }
+
+                            copiarImagenPagosConstantes(blob);
+                        }, 'image/png');
+                    }).catch(function () {
+                        estadoCopiaPagosConstantes.textContent =
+                            'No se pudo preparar la imagen del reporte.';
+                        botonCopiarPagosConstantes.disabled = false;
+                    });
                 });
             }
 

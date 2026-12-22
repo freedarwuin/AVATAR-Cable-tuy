@@ -1,5 +1,5 @@
 <?php
-/* Compatible con PHP 5.6.30. Corrige solo Monto_Aplicado. */
+/* Compatible con PHP 5.6.30. Permite editar Monto_Aplicado. */
 
 $remoto = isset($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '';
 if (!in_array($remoto, array('127.0.0.1', '::1'), true)) {
@@ -29,6 +29,41 @@ function formatoMontoAjuste($valor)
     return number_format((float)$valor, 2, ',', '.');
 }
 
+function normalizarMontoAjuste($valor)
+{
+    $valor = trim((string)$valor);
+
+    if ($valor === '') {
+        return null;
+    }
+
+    if (strpos($valor, ',') !== false) {
+        if (!preg_match(
+            '/^(?:[0-9]+|[0-9]{1,3}(?:\.[0-9]{3})+)(?:,[0-9]{1,2})?$/D',
+            $valor
+        )) {
+            return null;
+        }
+
+        $valor = str_replace('.', '', $valor);
+        $valor = str_replace(',', '.', $valor);
+    } elseif (!preg_match('/^[0-9]+(?:\.[0-9]{1,2})?$/D', $valor)) {
+        return null;
+    }
+
+    $partes = explode('.', $valor, 2);
+    $entero = ltrim($partes[0], '0');
+    $entero = $entero === '' ? '0' : $entero;
+
+    if (strlen($entero) > 16) {
+        return null;
+    }
+
+    $decimales = isset($partes[1]) ? $partes[1] : '';
+
+    return $entero . '.' . str_pad($decimales, 2, '0');
+}
+
 function crearTokenCsrfAjuste()
 {
     $fuerte = false;
@@ -53,64 +88,43 @@ function consultarAjuste($conexion, $sql, $parametros, $mensajeError)
     return $consulta;
 }
 
-function anioFechaAjuste($fecha)
-{
-    if ($fecha instanceof DateTimeInterface) {
-        return (int)$fecha->format('Y');
-    }
-
-    $marcaTiempo = strtotime((string)$fecha);
-    return $marcaTiempo === false ? 0 : (int)date('Y', $marcaTiempo);
-}
-
-function consultarAplicacionesMesAjuste(
+function consultarAplicacionesAjuste(
     $conexion,
     $numCliente,
-    $numeroRecibo,
-    $anio
+    $numeroRecibo
 ) {
     $sql = "
-        SELECT meses.Mes,
-               SUM(ISNULL(nr.Monto_Aplicado, 0)) AS Monto_Aplicado,
-               COUNT(DISTINCT nr.Numero_Documento) AS Documentos
+        SELECT nr.Numero_Documento,
+               meses.Anio,
+               meses.Mes,
+               ISNULL(nr.Monto_Aplicado, 0) AS Monto_Aplicado
         FROM dbo.notasrecibos AS nr
         INNER JOIN (
             SELECT DISTINCT
                    dn.notnro,
+                   YEAR(nm.notfching) AS Anio,
                    MONTH(nm.notfching) AS Mes
             FROM dbo.detnotascobro AS dn
             INNER JOIN dbo.notasmensuales AS nm
                 ON nm.notnromensual = dn.notnromensual
             WHERE nm.Num_Cliente = ?
-              AND YEAR(nm.notfching) = ?
-              AND MONTH(nm.notfching) IN (11, 12)
         ) AS meses
             ON meses.notnro = nr.Numero_Documento
         WHERE nr.Numero_Recibo = ?
-        GROUP BY meses.Mes
+        ORDER BY meses.Anio DESC, meses.Mes, nr.Numero_Documento
     ";
 
     $consulta = consultarAjuste(
         $conexion,
         $sql,
-        array($numCliente, $anio, $numeroRecibo),
+        array($numCliente, $numeroRecibo),
         'Ocurrió un error al consultar las aplicaciones del recibo'
     );
 
-    $aplicaciones = array(
-        11 => array('monto' => 0, 'documentos' => 0),
-        12 => array('monto' => 0, 'documentos' => 0)
-    );
+    $aplicaciones = array();
 
     while ($fila = sqlsrv_fetch_array($consulta, SQLSRV_FETCH_ASSOC)) {
-        $mes = (int)$fila['Mes'];
-
-        if (isset($aplicaciones[$mes])) {
-            $aplicaciones[$mes] = array(
-                'monto' => (float)$fila['Monto_Aplicado'],
-                'documentos' => (int)$fila['Documentos']
-            );
-        }
+        $aplicaciones[] = $fila;
     }
 
     sqlsrv_free_stmt($consulta);
@@ -121,10 +135,7 @@ $error = null;
 $mensaje = null;
 $recibos = array();
 $recibo = null;
-$aplicacionesMes = array(
-    11 => array('monto' => 0, 'documentos' => 0),
-    12 => array('monto' => 0, 'documentos' => 0)
-);
+$aplicaciones = array();
 
 $numCliente = isset($_POST['num_cliente'])
     ? trim((string)$_POST['num_cliente'])
@@ -138,9 +149,13 @@ $numeroRecibo = isset($_POST['numero_recibo'])
     ? trim((string)$_POST['numero_recibo'])
     : '';
 
-$mesFacturar = isset($_POST['mes_facturar'])
-    ? trim((string)$_POST['mes_facturar'])
+$numeroDocumento = isset($_POST['numero_documento'])
+    ? trim((string)$_POST['numero_documento'])
     : '';
+
+$montoAplicado = isset($_POST['monto_aplicado'])
+    ? normalizarMontoAjuste($_POST['monto_aplicado'])
+    : null;
 
 $buscar = isset($_GET['buscar']);
 $seleccionar = isset($_POST['seleccionar']);
@@ -159,7 +174,8 @@ if (!isset($_SESSION['csrf_ajuste_cuadre'])) {
 
 try {
     if ($buscar || $accionFormulario) {
-        if ($numCliente === '' || strlen($numCliente) > 100) {
+        if (($accionFormulario && $numCliente === '') ||
+            strlen($numCliente) > 100) {
             throw new RuntimeException('Indica un número de cliente válido.');
         }
 
@@ -183,8 +199,7 @@ try {
 
         if ($buscar) {
             $sqlRecibos = "
-                SELECT TOP (100)
-                       r.Numero_Recibo,
+                SELECT r.Numero_Recibo,
                        r.Num_Cliente,
                        LTRIM(RTRIM(c.razonsocial)) AS razonsocial,
                        LTRIM(RTRIM(c.rifced)) AS rifced,
@@ -202,13 +217,18 @@ try {
                     GROUP BY Numero_Recibo
                 ) AS moneda
                     ON moneda.Numero_Recibo = r.Numero_Recibo
-                WHERE LTRIM(RTRIM(CAST(r.Num_Cliente AS NVARCHAR(100)))) = ?
-                  AND r.estadorecibo = 'V'
+                WHERE r.estadorecibo = 'V'
             ";
 
-            $parametros = array($numCliente);
+            $parametros = array();
 
-            // La fecha es opcional: si está vacía, no se filtra.
+            if ($numCliente !== '') {
+                $sqlRecibos .= "
+                  AND LTRIM(RTRIM(CAST(r.Num_Cliente AS NVARCHAR(100)))) = ?
+                ";
+                $parametros[] = $numCliente;
+            }
+
             if ($fechaIngreso !== '') {
                 $sqlRecibos .= "
                   AND r.Fecha_Ingreso >= CAST(? AS date)
@@ -226,7 +246,7 @@ try {
                 $conn,
                 $sqlRecibos,
                 $parametros,
-                'Ocurrió un error al consultar los recibos del cliente'
+                'Ocurrió un error al consultar los recibos'
             );
 
             while ($fila = sqlsrv_fetch_array($consulta, SQLSRV_FETCH_ASSOC)) {
@@ -236,11 +256,7 @@ try {
             sqlsrv_free_stmt($consulta);
 
             if (!$recibos) {
-                $error = 'No se encontraron recibos vigentes para ese cliente';
-                if ($fechaIngreso !== '') {
-                    $error .= ' en la fecha indicada';
-                }
-                $error .= '.';
+                $error = 'No se encontraron recibos vigentes con los filtros indicados.';
             }
         } elseif ($seleccionar) {
             if ($numeroRecibo === '' || strlen($numeroRecibo) > 100) {
@@ -298,25 +314,22 @@ try {
             }
 
             $recibo = $filasRecibo[0];
-            $anioRecibo = anioFechaAjuste($recibo['Fecha_Ingreso']);
-
-            $aplicacionesMes = consultarAplicacionesMesAjuste(
+            $aplicaciones = consultarAplicacionesAjuste(
                 $conn,
                 $recibo['Num_Cliente'],
-                $recibo['Numero_Recibo'],
-                $anioRecibo
+                $recibo['Numero_Recibo']
             );
         } elseif ($guardar) {
-            if ($numCliente !== '10011' || $numeroRecibo !== '260391') {
+            if ($numeroRecibo === '' || strlen($numeroRecibo) > 100 ||
+                $numeroDocumento === '' || strlen($numeroDocumento) > 100) {
                 throw new RuntimeException(
-                    'Esta corrección solo corresponde al recibo 260391 '
-                    . 'del cliente 10011.'
+                    'Selecciona un documento válido.'
                 );
             }
 
-            if (!preg_match('/^[0-9]{4}-(11|12)$/', $mesFacturar)) {
+            if ($montoAplicado === null) {
                 throw new RuntimeException(
-                    'Selecciona un mes disponible.'
+                    'Indica un monto válido con máximo dos decimales.'
                 );
             }
 
@@ -327,25 +340,99 @@ try {
             }
             $transaccionActiva = true;
 
+            $sqlMontoActual = "
+                SELECT TOP (2)
+                       CAST(ISNULL(nr.Monto_Aplicado, 0)
+                           AS DECIMAL(18, 2)) AS Monto_Actual
+                FROM dbo.notasrecibos AS nr
+                INNER JOIN dbo.recibos AS r
+                    ON r.Numero_Recibo = nr.Numero_Recibo
+                WHERE nr.Numero_Recibo = ?
+                  AND nr.Numero_Documento = ?
+                  AND LTRIM(RTRIM(
+                      CAST(r.Num_Cliente AS NVARCHAR(100))
+                  )) = ?
+                  AND r.estadorecibo = 'V'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM dbo.detnotascobro AS dn
+                      INNER JOIN dbo.notasmensuales AS nm
+                          ON nm.notnromensual = dn.notnromensual
+                      WHERE dn.notnro = nr.Numero_Documento
+                        AND nm.Num_Cliente = r.Num_Cliente
+                  )
+            ";
+
+            $consultaMontoActual = consultarAjuste(
+                $conn,
+                $sqlMontoActual,
+                array($numeroRecibo, $numeroDocumento, $numCliente),
+                'No se pudo validar la aplicación seleccionada'
+            );
+            $filasMontoActual = array();
+
+            while ($fila = sqlsrv_fetch_array(
+                $consultaMontoActual,
+                SQLSRV_FETCH_ASSOC
+            )) {
+                $filasMontoActual[] = $fila;
+            }
+
+            sqlsrv_free_stmt($consultaMontoActual);
+
+            if (count($filasMontoActual) !== 1) {
+                throw new RuntimeException(
+                    'El documento no pertenece a una aplicación vigente '
+                    . 'del recibo seleccionado.'
+                );
+            }
+
+            $montoAnterior = $filasMontoActual[0]['Monto_Actual'];
+
             $sqlActualizar = "
-                UPDATE dbo.notasrecibos
+                UPDATE nr
                 SET Monto_Aplicado = CAST(? AS DECIMAL(18, 2))
-                WHERE Numero_Recibo = ?
-                  AND Numero_Documento = ?
-                  AND Monto_Aplicado = CAST(? AS DECIMAL(18, 2))
+                FROM dbo.notasrecibos AS nr
+                WHERE nr.Numero_Recibo = ?
+                  AND nr.Numero_Documento = ?
+                  AND ISNULL(nr.Monto_Aplicado, 0)
+                      = CAST(? AS DECIMAL(18, 2))
+                  AND EXISTS (
+                      SELECT 1
+                      FROM dbo.recibos AS r
+                      WHERE r.Numero_Recibo = nr.Numero_Recibo
+                        AND LTRIM(RTRIM(
+                            CAST(r.Num_Cliente AS NVARCHAR(100))
+                        )) = ?
+                        AND r.estadorecibo = 'V'
+                        AND EXISTS (
+                            SELECT 1
+                            FROM dbo.detnotascobro AS dn
+                            INNER JOIN dbo.notasmensuales AS nm
+                                ON nm.notnromensual = dn.notnromensual
+                            WHERE dn.notnro = nr.Numero_Documento
+                              AND nm.Num_Cliente = r.Num_Cliente
+                        )
+                  )
             ";
 
             $actualizar = consultarAjuste(
                 $conn,
                 $sqlActualizar,
-                array('8737.91', 260391, 384641, '18133.51'),
-                'No se pudo actualizar Monto_Aplicado'
+                array(
+                    $montoAplicado,
+                    $numeroRecibo,
+                    $numeroDocumento,
+                    $montoAnterior,
+                    $numCliente
+                ),
+                'No se pudo actualizar el monto aplicado'
             );
 
             if (sqlsrv_rows_affected($actualizar) !== 1) {
                 throw new RuntimeException(
-                    'No se actualizó: la fila no coincide exactamente '
-                    . 'con los valores esperados.'
+                    'No se actualizó: la aplicación cambió o dejó de '
+                    . 'pertenecer al recibo seleccionado.'
                 );
             }
 
@@ -358,8 +445,10 @@ try {
             }
             $transaccionActiva = false;
 
-            $mensaje = 'Monto_Aplicado actualizado a 8.737,91 '
-                . 'para el recibo 260391 y el documento 384641.';
+            $mensaje = 'Monto aplicado actualizado a '
+                . formatoMontoAjuste($montoAplicado)
+                . ' para el documento ' . $numeroDocumento
+                . ' del recibo ' . $numeroRecibo . '.';
         }
     }
 } catch (Exception $e) {
@@ -376,19 +465,20 @@ try {
     $error = $e->getMessage();
 }
 
-$meses = array();
-
-if ($aplicacionesMes[11]['documentos'] > 0) {
-    $meses[11] = 'Noviembre';
-}
-
-if ($aplicacionesMes[12]['documentos'] > 0) {
-    $meses[12] = 'Diciembre';
-}
-
-$anioRecibo = $recibo
-    ? anioFechaAjuste($recibo['Fecha_Ingreso'])
-    : (int)date('Y');
+$nombresMeses = array(
+    1 => 'Enero',
+    2 => 'Febrero',
+    3 => 'Marzo',
+    4 => 'Abril',
+    5 => 'Mayo',
+    6 => 'Junio',
+    7 => 'Julio',
+    8 => 'Agosto',
+    9 => 'Septiembre',
+    10 => 'Octubre',
+    11 => 'Noviembre',
+    12 => 'Diciembre'
+);
 ?>
 <!doctype html>
 <html lang="es">
@@ -406,9 +496,9 @@ $anioRecibo = $recibo
     <h1 class="h3 mb-3">Corrección de aplicación del recibo</h1>
 
     <div class="alert alert-warning">
-        Esta página solo corrige <code>dbo.notasrecibos.Monto_Aplicado</code>
-        para el recibo 260391 y el documento 384641.
-        No modifica el recibo ni sus detalles de pago.
+        Esta página permite editar el monto aplicado de cada documento
+        asociado al recibo seleccionado. No modifica el recibo ni sus
+        detalles de pago.
     </div>
 
     <?php if ($error !== null): ?>
@@ -430,15 +520,17 @@ $anioRecibo = $recibo
                   class="row g-3 align-items-end">
                 <div class="col-12 col-md-5">
                     <label for="num_cliente" class="form-label">
-                        Número de cliente
+                        Número de cliente (opcional)
                     </label>
                     <input type="text"
                            class="form-control"
                            id="num_cliente"
                            name="num_cliente"
                            value="<?= escaparAjuste($numCliente) ?>"
-                           maxlength="100"
-                           required>
+                           maxlength="100">
+                    <div class="form-text">
+                        Déjalo vacío para buscar entre todos los clientes.
+                    </div>
                 </div>
 
                 <div class="col-12 col-md-4">
@@ -474,6 +566,7 @@ $anioRecibo = $recibo
                         <thead>
                         <tr>
                             <th>Recibo</th>
+                            <th>Cliente</th>
                             <th>Fecha</th>
                             <th>Nro. control</th>
                             <th>Razón social</th>
@@ -485,6 +578,7 @@ $anioRecibo = $recibo
                         <?php foreach ($recibos as $filaRecibo): ?>
                             <tr>
                                 <td><?= escaparAjuste($filaRecibo['Numero_Recibo']) ?></td>
+                                <td><?= escaparAjuste($filaRecibo['Num_Cliente']) ?></td>
                                 <td><?= escaparAjuste($filaRecibo['Fecha_Ingreso']) ?></td>
                                 <td><?= escaparAjuste($filaRecibo['nrocontrol']) ?></td>
                                 <td><?= escaparAjuste($filaRecibo['razonsocial']) ?></td>
@@ -506,7 +600,9 @@ $anioRecibo = $recibo
                                                ) ?>">
                                         <input type="hidden"
                                                name="num_cliente"
-                                               value="<?= escaparAjuste($numCliente) ?>">
+                                               value="<?= escaparAjuste(
+                                                   $filaRecibo['Num_Cliente']
+                                               ) ?>">
                                         <input type="hidden"
                                                name="numero_recibo"
                                                value="<?= escaparAjuste(
@@ -545,117 +641,96 @@ $anioRecibo = $recibo
                     <?= escaparAjuste($recibo['Fecha_Ingreso']) ?>
                 </p>
 
-                <h3 class="h6 mt-4">Aplicaciones disponibles</h3>
+                <h3 class="h6 mt-4">Aplicaciones del recibo</h3>
 
+                <?php if ($aplicaciones): ?>
                 <div class="table-responsive">
                     <table class="table table-bordered table-sm">
                         <thead>
                         <tr>
                             <th>Mes</th>
+                            <th>Documento</th>
                             <th>Monto aplicado</th>
-                            <th>Documentos</th>
                         </tr>
                         </thead>
                         <tbody>
-                        <?php foreach ($meses as $numeroMes => $nombreMes): ?>
+                        <?php foreach ($aplicaciones as $aplicacion): ?>
                             <tr>
                                 <td>
                                     <?= escaparAjuste(
-                                        $nombreMes . ' ' . $anioRecibo
+                                        $nombresMeses[(int)$aplicacion['Mes']]
+                                        . ' ' . $aplicacion['Anio']
                                     ) ?>
                                 </td>
                                 <td>
                                     <?= escaparAjuste(
-                                        formatoMontoAjuste(
-                                            $aplicacionesMes[$numeroMes]['monto']
-                                        )
+                                        $aplicacion['Numero_Documento']
                                     ) ?>
                                 </td>
                                 <td>
-                                    <?= escaparAjuste(
-                                        $aplicacionesMes[$numeroMes]['documentos']
-                                    ) ?>
+                                    <form method="post"
+                                          action="ajustar_cuadre.php"
+                                          class="row g-2 align-items-center"
+                                          onsubmit="return confirm('¿Confirmas cambiar el monto aplicado de este documento?');">
+                                        <input type="hidden"
+                                               name="csrf"
+                                               value="<?= escaparAjuste(
+                                                   $_SESSION['csrf_ajuste_cuadre']
+                                               ) ?>">
+                                        <input type="hidden"
+                                               name="num_cliente"
+                                               value="<?= escaparAjuste($numCliente) ?>">
+                                        <input type="hidden"
+                                               name="numero_recibo"
+                                               value="<?= escaparAjuste(
+                                                   $recibo['Numero_Recibo']
+                                               ) ?>">
+                                        <input type="hidden"
+                                               name="numero_documento"
+                                               value="<?= escaparAjuste(
+                                                   $aplicacion['Numero_Documento']
+                                               ) ?>">
+                                        <div class="col-auto">
+                                            <label class="visually-hidden"
+                                                   for="monto_aplicado_<?= escaparAjuste(
+                                                       $aplicacion['Numero_Documento']
+                                                   ) ?>">
+                                                Monto aplicado
+                                            </label>
+                                            <input type="text"
+                                                   class="form-control form-control-sm"
+                                                   id="monto_aplicado_<?= escaparAjuste(
+                                                       $aplicacion['Numero_Documento']
+                                                   ) ?>"
+                                                   name="monto_aplicado"
+                                                   value="<?= escaparAjuste(
+                                                       formatoMontoAjuste(
+                                                           $aplicacion['Monto_Aplicado']
+                                                       )
+                                                   ) ?>"
+                                                   inputmode="decimal"
+                                                   maxlength="22"
+                                                   required>
+                                        </div>
+                                        <div class="col-auto">
+                                            <button type="submit"
+                                                    name="guardar"
+                                                    value="1"
+                                                    class="btn btn-sm btn-primary">
+                                                Guardar monto
+                                            </button>
+                                        </div>
+                                    </form>
                                 </td>
                             </tr>
                         <?php endforeach; ?>
                         </tbody>
                     </table>
                 </div>
-
-                <?php if ($meses): ?>
-                    <form method="post"
-                          action="ajustar_cuadre.php"
-                          onsubmit="return confirm('¿Confirmas cambiar únicamente Monto_Aplicado a 8.737,91?');"
-                          class="row g-3 align-items-end mt-3">
-
-                        <input type="hidden"
-                               name="csrf"
-                               value="<?= escaparAjuste(
-                                   $_SESSION['csrf_ajuste_cuadre']
-                               ) ?>">
-                        <input type="hidden"
-                               name="num_cliente"
-                               value="<?= escaparAjuste($numCliente) ?>">
-                        <input type="hidden"
-                               name="numero_recibo"
-                               value="<?= escaparAjuste($numeroRecibo) ?>">
-                        <input type="hidden"
-                               name="fecha_ingreso"
-                               value="<?= escaparAjuste($fechaIngreso) ?>">
-
-                        <div class="col-12 col-md-6">
-                            <label for="mes_facturar" class="form-label">
-                                Mes con aplicación disponible
-                            </label>
-                            <select class="form-select"
-                                    id="mes_facturar"
-                                    name="mes_facturar"
-                                    required>
-                                <option value="">Selecciona un mes</option>
-
-                                <?php foreach ($meses as $numeroMes => $nombreMes): ?>
-                                    <?php
-                                    $valorMes = $anioRecibo
-                                        . '-'
-                                        . sprintf('%02d', $numeroMes);
-                                    ?>
-
-                                    <option value="<?= escaparAjuste($valorMes) ?>"
-                                        <?= $mesFacturar === $valorMes
-                                            ? ' selected'
-                                            : '' ?>>
-                                        <?= escaparAjuste(
-                                            $nombreMes
-                                            . ' ' . $anioRecibo
-                                            . ' — '
-                                            . formatoMontoAjuste(
-                                                $aplicacionesMes[$numeroMes]['monto']
-                                            )
-                                        ) ?>
-                                    </option>
-                                <?php endforeach; ?>
-                            </select>
-                        </div>
-
-                        <?php if ((string)$recibo['Numero_Recibo'] === '260391' &&
-                                  (string)$recibo['Num_Cliente'] === '10011'): ?>
-                            <div class="col-12">
-                                <div class="alert alert-info mb-0">
-                                    Se cambiará únicamente el documento 384641
-                                    de 18.133,51 a 8.737,91.
-                                </div>
-                            </div>
-
-                            <div class="col-12">
-                                <button type="submit"
-                                        name="guardar"
-                                        value="1"
-                                        class="btn btn-danger">
-                                    Confirmar corrección de la aplicación
-                                </button>
-                            </div>
-                        <?php endif; ?>
-                    </form>
+                <?php else: ?>
+                    <div class="alert alert-info">
+                        Este recibo no tiene aplicaciones disponibles para editar.
+                    </div>
                 <?php endif; ?>
             <?php endif; ?>
         </div>

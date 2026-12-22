@@ -451,6 +451,85 @@ if ($exportarExcel && !$error) {
         .table thead th { white-space: nowrap; }
         .fila-detalle { background-color: #f8f9fa; }
         .tabla-detalle { font-size: .9rem; }
+
+        @media print {
+            @page {
+                size: letter landscape;
+                margin: 8mm;
+            }
+
+            body {
+                background: #ffffff !important;
+                color: #000000;
+                font-size: 9pt;
+            }
+
+            .filtros-reporte,
+            .resumen-cierre,
+            #copiar-total-como-imagen,
+            #estado-copia-total,
+            .menu,
+            .navbar,
+            .btn,
+            .alert,
+            script {
+                display: none !important;
+            }
+
+            .page-header {
+                background: #ffffff !important;
+                color: #000000 !important;
+                border-bottom: 2px solid #000000;
+                box-shadow: none !important;
+                margin: 0 0 5mm 0 !important;
+                padding: 2mm 0 !important;
+            }
+
+            .page-header h1,
+            .page-header p {
+                color: #000000 !important;
+            }
+
+            main {
+                width: 100% !important;
+                max-width: none !important;
+                padding: 0 !important;
+            }
+
+            .card,
+            .card-header,
+            .table-responsive {
+                border: 0 !important;
+                box-shadow: none !important;
+                overflow: visible !important;
+            }
+
+            .table {
+                width: 100% !important;
+                font-size: 8pt;
+            }
+
+            .table th,
+            .table td {
+                padding: 3px !important;
+                border: 1px solid #777 !important;
+            }
+
+            .table thead {
+                display: table-header-group;
+            }
+
+            .table tr,
+            .fila-detalle,
+            .tabla-detalle {
+                break-inside: avoid;
+                page-break-inside: avoid;
+            }
+
+            .tabla-detalle {
+                font-size: 7pt;
+            }
+        }
     </style>
 </head>
 <body>
@@ -468,7 +547,7 @@ if ($exportarExcel && !$error) {
         <div class="alert alert-danger" role="alert"><?= escaparCierre($error) ?></div>
     <?php endif; ?>
 
-    <section class="card shadow-sm mb-4">
+    <section class="card shadow-sm mb-4 filtros-reporte">
         <div class="card-header bg-white py-3"><h2 class="h5 mb-0">Filtros del reporte</h2></div>
         <div class="card-body">
             <form method="get" action="cierre_diario.php">
@@ -524,6 +603,11 @@ if ($exportarExcel && !$error) {
                     <button type="submit" name="exportar" value="resumen" class="btn btn-info">
                         Resumen
                     </button>
+                    <?php if ($busquedaRealizada && !$error): ?>
+                        <button type="button" id="exportar-pdf" class="btn btn-danger">
+                            Exportar a PDF
+                        </button>
+                    <?php endif; ?>
                     <a href="index.php" class="btn btn-outline-secondary">Volver a clientes</a>
                 </div>
             </form>
@@ -531,7 +615,7 @@ if ($exportarExcel && !$error) {
     </section>
 
     <?php if ($busquedaRealizada && !$error): ?>
-        <div class="row g-3 mb-3">
+        <div class="row g-3 mb-3 resumen-cierre">
             <div class="col-12 col-md-4">
                 <div class="card shadow-sm"><div class="card-body">
                     <div class="text-secondary small">Recibos vigentes</div>
@@ -698,6 +782,16 @@ if ($exportarExcel && !$error) {
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script>
 (function () {
+    var botonPdf = document.getElementById('exportar-pdf');
+
+    if (botonPdf) {
+        botonPdf.addEventListener('click', function () {
+            document.title =
+                'Cierre diario <?= escaparCierre($fechaDesde) ?> al <?= escaparCierre($fechaHasta) ?>';
+            window.print();
+        });
+    }
+
     var boton = document.getElementById('copiar-total-como-imagen');
     var estado = document.getElementById('estado-copia-total');
 
